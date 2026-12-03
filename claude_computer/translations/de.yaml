@@ -17,8 +17,9 @@ configuration:
   notify_service:
     name: Benachrichtigungsdienst
     description: >-
-      Dienst für Push-Nachrichten, zum Beispiel mobile_app_mein_handy. Leer
-      lassen, dann erscheinen Nachrichten nur in Home Assistant.
+      Dienst für Push-Nachrichten, zum Beispiel mobile_app_mein_handy. Mehrere
+      mit Komma trennen. Leer lassen, dann erscheinen Nachrichten nur in Home
+      Assistant.
   screen_resolution:
     name: Bildschirmauflösung
     description: Auflösung des virtuellen Desktops. Empfohlen ist 1280x800.

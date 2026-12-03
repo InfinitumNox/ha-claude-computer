@@ -651,7 +651,7 @@ class Agent:
             self._answer = None
             await self.hub.send({"t": "question", "question": None})
         await self._update(event, answered=answer)
-        if self.ha and self.ha.enabled and self.ha.notify_service:
+        if self.ha and self.ha.enabled and self.ha.notify_services:
             asyncio.ensure_future(self.ha.clear_notification())
         await self._set_status("running", "macht weiter")
         return answer

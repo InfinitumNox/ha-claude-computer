@@ -33,6 +33,9 @@ class HomeAssistant:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.notify_service = notify_service
+        self.notify_services = [
+            entry.strip().removeprefix("notify.") for entry in notify_service.split(",") if entry.strip()
+        ]
         self.on_task = on_task
         self.on_action = on_action
         self.panel_path = "/hassio/ingress/" + os.environ.get("HOSTNAME", "claude-computer").replace("-", "_")
@@ -103,7 +106,7 @@ class HomeAssistant:
         message = message.strip() or "…"
         if len(message) > 600:
             message = message[:597] + "…"
-        if not self.notify_service:
+        if not self.notify_services:
             return await self.call_service(
                 "persistent_notification",
                 "create",
@@ -120,11 +123,15 @@ class HomeAssistant:
             data.update({"importance": "high", "priority": "high", "ttl": 0, "push": {"interruption-level": "time-sensitive"}})
         if actions:
             data["actions"] = actions
-        return await self.call_service("notify", self.notify_service, {"title": title, "message": message, "data": data})
+        ok = True
+        for service in self.notify_services:
+            ok = await self.call_service("notify", service, {"title": title, "message": message, "data": data}) and ok
+        return ok
 
     async def clear_notification(self, tag: str = "claude_computer") -> None:
-        if self.enabled and self.notify_service:
-            await self.call_service("notify", self.notify_service, {"message": "clear_notification", "data": {"tag": tag}})
+        if self.enabled and self.notify_services:
+            for service in self.notify_services:
+                await self.call_service("notify", service, {"message": "clear_notification", "data": {"tag": tag}})
         elif self.enabled:
             await self.call_service("persistent_notification", "dismiss", {"notification_id": tag})
 

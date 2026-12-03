@@ -39,7 +39,7 @@ Der Sensor `sensor.claude_computer` zeigt den Zustand (`bereit`, `arbeitet`, `wa
 | `api_key` | Anthropic-API-Schlüssel |
 | `model` | Standardmodell: Sonnet 5.5 (empfohlen), Opus 5.5 (stärker, teurer), Haiku 5.5 (günstig) |
 | `effort` | Denkaufwand: `low`, `medium`, `high`, `xhigh` |
-| `notify_service` | Dienst für Push-Nachrichten, ohne `notify.` |
+| `notify_service` | Dienst für Push-Nachrichten, ohne `notify.`; mehrere mit Komma trennen |
 | `screen_resolution` | Auflösung des Desktops, empfohlen `1280x800` |
 | `max_steps` | Schritte je Aufgabe, danach fragt Claude nach |
 | `max_cost_usd` | Kosten je Aufgabe in US-Dollar, danach fragt Claude nach |

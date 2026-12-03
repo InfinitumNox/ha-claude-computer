@@ -90,10 +90,8 @@ def load_options() -> Options:
     opts.model = model if model in MODELS else opts.model
     effort = str(raw.get("effort") or opts.effort)
     opts.effort = effort if effort in EFFORTS else opts.effort
-    service = str(raw.get("notify_service") or "").strip()
-    if service.startswith("notify."):
-        service = service[len("notify."):]
-    opts.notify_service = service
+    services = [entry.strip().removeprefix("notify.") for entry in str(raw.get("notify_service") or "").split(",")]
+    opts.notify_service = ", ".join(entry for entry in services if entry)
     resolution = str(raw.get("screen_resolution") or "1280x800")
     try:
         width, height = (int(part) for part in resolution.lower().split("x", 1))

@@ -10,7 +10,7 @@ configuration:
     description: How thoroughly Claude thinks. Higher is usually better, but slower and more expensive.
   notify_service:
     name: Notify service
-    description: Service for push notifications, for example mobile_app_my_phone. Leave empty to notify inside Home Assistant only.
+    description: Service for push notifications, for example mobile_app_my_phone. Separate several with commas. Leave empty to notify inside Home Assistant only.
   screen_resolution:
     name: Screen resolution
     description: Resolution of the virtual desktop. 1280x800 is recommended.

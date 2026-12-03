@@ -600,7 +600,7 @@ async function renderDrawer() {
         <dt>Denkaufwand</dt><dd>${esc(effort || "")}</dd>
         <dt>Bildschirm</dt><dd>${esc((s.screen || []).join(" × "))}</dd>
         <dt>Limit je Aufgabe</dt><dd>${fmtMoney(s.max_cost_usd)} · ${esc(s.max_steps)} Schritte</dd>
-        <dt>Benachrichtigung</dt><dd>${s.notify_service ? esc("notify." + s.notify_service) : "nur in Home Assistant"}</dd>
+        <dt>Benachrichtigung</dt><dd>${s.notify_service ? esc(s.notify_service.split(", ").map((x) => "notify." + x).join(", ")) : "nur in Home Assistant"}</dd>
         <dt>Lokales Netz im Browser</dt><dd>${s.allow_local_network ? "erlaubt" : "gesperrt"}</dd>
         <dt>Home Assistant</dt><dd>${state.ha.connected ? "verbunden" : state.ha.enabled ? "verbindet …" : "nicht verfügbar"}</dd>
         <dt>Version</dt><dd>${esc(s.version || "")}</dd>
