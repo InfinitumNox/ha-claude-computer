@@ -33,6 +33,23 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 log = logging.getLogger("claude.browser")
 
 PAGE_SCRIPT = (Path(__file__).parent / "page_script.js").read_text()
+HIT_SCRIPT = """(refs) => {
+  const out = {};
+  for (const ref of refs) {
+    const el = window.__cc && window.__cc.element(ref);
+    if (!el) { out[ref] = false; continue; }
+    if (el.ownerDocument !== document) { out[ref] = null; continue; }
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height) { out[ref] = false; continue; }
+    if (b.bottom <= 0 || b.right <= 0 || b.top >= innerHeight || b.left >= innerWidth) { out[ref] = null; continue; }
+    const x = Math.min(Math.max(b.left + b.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(b.top + b.height / 2, 0), innerHeight - 1);
+    const hit = document.elementFromPoint(x, y);
+    const label = hit && hit.closest ? hit.closest("label") : null;
+    out[ref] = !!hit && (hit === el || el.contains(hit) || (label !== null && label.control === el));
+  }
+  return out;
+}"""
 TEXT_LIMIT = 40_000
 TREE_LIMIT = 50_000
 
@@ -236,12 +253,13 @@ def compact_line(item: dict[str, Any]) -> str:
         text += " " + _clip(extra, 60)
     if not item.get("inView"):
         text += " (außerhalb)"
+    elif item.get("hit") is False:
+        text += " (verdeckt)"
     return text
 
 
-def pick_element(items: list[dict[str, Any]], text: str, roles: set[str] | None) -> tuple[dict[str, Any] | None, str]:
+def pick_element(ranked: list[tuple[float, dict[str, Any]]], text: str) -> tuple[dict[str, Any] | None, str]:
     """The element a description means, or None and the choices when that is not clear."""
-    ranked = rank_elements(text, items, roles)
     ranked = [pair for pair in ranked if pair[1].get("interactive")] or ranked
     if not ranked:
         return None, f'Nichts gefunden für "{text}".'
@@ -852,6 +870,30 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
     async def _candidates(self, page: Page) -> list[dict[str, Any]]:
         return list(await self._script(page, "() => window.__cc.candidates()") or [])
 
+    async def _ranked(self, page: Page, text: str, roles: set[str] | None = None, top: int = 12) -> list[tuple[float, dict[str, Any]]]:
+        """Ranked matches where elements that are really visible beat hidden menu copies of the same name."""
+        ranked = rank_elements(text, await self._candidates(page), roles)
+        head, tail = ranked[:top], ranked[top:]
+        hits = await self._hits(page, [item for _score, item in head])
+        adjusted = []
+        for score, item in head:
+            hit = hits.get(str(item.get("ref")))
+            item["hit"] = hit
+            adjusted.append((score + (1 if hit is True else -2 if hit is False else 0), item))
+        adjusted.sort(key=lambda pair: -pair[0])
+        return adjusted + tail
+
+    async def _hits(self, page: Page, items: list[dict[str, Any]]) -> dict[str, bool | None]:
+        """Per ref: True when a click on its centre reaches it, False when something else is on top or it is
+        clipped away, None when that cannot be told (outside the view, inside a frame)."""
+        refs = [str(item.get("ref")) for item in items if item.get("ref")]
+        if not refs:
+            return {}
+        try:
+            return dict(await page.evaluate(HIT_SCRIPT, refs) or {})
+        except PlaywrightError:
+            return {}
+
     async def _after_action(self, page: Page, before: str) -> None:
         await self._settle(page)
         if page.url != before:
@@ -865,7 +907,7 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         if not text:
             raise ToolError('"text" fehlt.')
         page = await self._page(None, front=False)
-        ranked = rank_elements(text, await self._candidates(page))
+        ranked = await self._ranked(page, text)
         if not ranked:
             return f'Nichts gefunden für "{text}".'
         lines = [compact_line(item) for _score, item in ranked[:limit]]
@@ -878,9 +920,19 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         items = [i for i in await self._candidates(page) if i.get("interactive") and i.get("inView")]
         if not items:
             return "Keine bedienbaren Elemente im sichtbaren Bereich."
-        lines = [compact_line(item) for item in items[:limit]]
-        if len(items) > limit:
-            lines.append(f"(+{len(items) - limit} weitere)")
+        hits = await self._hits(page, items[:400])
+        shown, hidden = [], 0
+        for item in items:
+            item["hit"] = hits.get(str(item.get("ref")))
+            if item["hit"] is False and item.get("role") not in FIELD_ROLES:
+                hidden += 1  # copies in closed menus and the like
+                continue
+            shown.append(item)
+        lines = [compact_line(item) for item in shown[:limit]]
+        if len(shown) > limit:
+            lines.append(f"(+{len(shown) - limit} weitere)")
+        if hidden:
+            lines.append(f"({hidden} verdeckte ausgelassen)")
         return "\n".join(lines)
 
     async def remote_click(self, text: str = "", ref: str = "") -> str:
@@ -890,7 +942,7 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         else:
             if not text.strip():
                 raise ToolError('"text" oder "ref" angeben.')
-            item, problem = pick_element(await self._candidates(page), text.strip(), None)
+            item, problem = pick_element(await self._ranked(page, text.strip()), text.strip())
             if item is None:
                 raise ToolError(problem)
             ref = str(item["ref"])
@@ -906,12 +958,12 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         if ref:
             label = str(await self._script(page, "(ref) => window.__cc.describe(ref)", ref) or ref)
         else:
-            items = await self._candidates(page)
             if field.strip():
-                item, problem = pick_element(items, field.strip(), FIELD_ROLES)
+                item, problem = pick_element(await self._ranked(page, field.strip(), FIELD_ROLES), field.strip())
                 if item is None:
                     raise ToolError(problem)
             else:
+                items = await self._candidates(page)
                 visible = [i for i in items if i.get("role") in TEXT_FIELD_ROLES and i.get("inView")]
                 if not visible:
                     raise ToolError('Kein sichtbares Eingabefeld. Mit "field" oder "ref" angeben.')

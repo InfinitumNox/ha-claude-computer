@@ -1002,6 +1002,7 @@ class Agent:
         lines: list[str] = []
         moved = False
         browser_changed = False
+        desktop_changed = False
         async with self._remote_lock:
             self.remote_view = None
             await self._set_status("running", "wird aus dem Chat gesteuert")
@@ -1027,6 +1028,7 @@ class Agent:
                     if tool in ("computer", "browser", "page") and (tool, name) not in REMOTE_READ_ONLY:
                         moved = True
                         browser_changed = browser_changed or tool in ("browser", "page")
+                        desktop_changed = desktop_changed or tool == "computer"
                     if not ok:
                         lines.append(f"{prefix}Fehler: {text}")
                         if index < len(actions):
@@ -1040,6 +1042,10 @@ class Agent:
                     page = await self.browser.page_line()
                     if page:
                         lines.append("Seite: " + page)
+                elif desktop_changed:
+                    window = await self.desktop.active_window()
+                    if window:
+                        lines.append("Fenster: " + _short(window, 90))
                 if self.remote_view:
                     lines.append("Kamera: Ausschnitt [{},{},{},{}]".format(*self.remote_view))
             finally:

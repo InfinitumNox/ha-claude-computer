@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 DATA = Path(os.environ.get("CC_DATA", "/data"))
 STATE_DIR = Path(os.environ.get("CC_STATE", str(DATA / "state")))

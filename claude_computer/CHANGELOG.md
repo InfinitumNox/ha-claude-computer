@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- `page click`, `find` und `elements` bevorzugen wirklich sichtbare Elemente: verdeckte Kopien aus geschlossenen Menüs werden markiert oder ausgelassen
+- Nach Desktop-Aktionen nennt die Antwort den Titel des aktiven Fensters, oft reicht das statt eines Bildes
+
 ## 1.2.0
 
 - Sparmodus für die Steuerung aus dem Claude-Chat: neue Aktionen `page` (open, back, find, click, fill, read, elements, scroll), die Elemente über ihren Text finden und bedienen, ohne Bild

@@ -185,6 +185,13 @@ class XdoDesktop(BetaAsyncAbstractComputerToolset20260801):
         await asyncio.to_thread(image.save, buffer, "JPEG", quality=quality, optimize=True)
         return buffer.getvalue()
 
+    async def active_window(self) -> str:
+        """Title of the focused window, a cheap hint of what is on the screen."""
+        try:
+            return " ".join((await self._xdo("getactivewindow", "getwindowname")).split())
+        except Exception:
+            return ""
+
     def _thumb(self) -> Image.Image:
         return ImageGrab.grab(xdisplay=self.display).convert("L").resize((160, 100), Image.BILINEAR)
 
