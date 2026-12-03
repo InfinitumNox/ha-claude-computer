@@ -350,7 +350,7 @@ const EXAMPLES = [
 
 function renderEmpty() {
   const warn = state.settings.api_key_set === false
-    ? `<div class="warn-box"><b>Noch kein API-Schlüssel.</b><br>Trage deinen Schlüssel aus platform.claude.com unter Einstellungen → Apps → Claude Computer → Konfiguration ein und starte die App neu.</div>`
+    ? `<div class="warn-box"><b>Kein API-Schlüssel eingetragen.</b><br>Du kannst Claude Computer trotzdem nutzen: Claude steuert den Desktop direkt aus dem Claude-Chat über die Home-Assistant-Verbindung. Nur für diesen Chat hier in Home Assistant bräuchtest du einen Schlüssel von platform.claude.com.</div>`
     : "";
   return `<div class="empty">
     <div class="hero">${icon("logo")}</div>

@@ -2,7 +2,16 @@
 
 Claude bekommt einen eigenen kleinen Linux-Computer mit Browser und Desktop-Programmen, der als App in Home Assistant läuft. Du gibst Aufgaben im Chat, schaust in der Seitenleiste live zu und beantwortest Rückfragen direkt auf dem Handy.
 
-## Einrichtung
+## Zwei Wege, Claude Computer zu nutzen
+
+1. **Aus dem Claude-Chat (ohne API-Schlüssel):** Wenn Claude im Claude-Chat über eine Home-Assistant-Verbindung (zum Beispiel ha-mcp) auf dein Home Assistant zugreifen kann, steuert es den Desktop direkt von dort. Es sieht den Bildschirm über die Kamera `camera.claude_computer` und führt Aktionen über die Fernsteuerung der App aus. Die Anleitung für Claude liefert die App selbst unter `/api/remote`. Genutzt wird dein Claude-Abo, kein API-Guthaben.
+2. **Mit eigenem Chat in Home Assistant (mit API-Schlüssel):** Die App arbeitet selbstständig mit der Claude-API, mit Live-Ansicht, Rückfragen und Aufgaben aus Automationen. Das ist unten beschrieben.
+
+### Kamera für den Bildschirm einrichten
+
+Unter Einstellungen → Geräte & Dienste → Integration hinzufügen → **Generic Camera** eine Kamera mit dem Namen „Claude Computer“ anlegen. Als Standbild-URL die Adresse eintragen, die die App unter `/api/remote/camera-url` meldet (`http://<app-hostname>:8099/cam/screen.jpg?token=…`). Der Token schützt das Bild, er liegt in `/data/state/cam_token` der App.
+
+## Einrichtung (eigener Chat mit API-Schlüssel)
 
 1. **API-Schlüssel holen:** Auf [platform.claude.com](https://platform.claude.com) anmelden, Guthaben aufladen (ab 5 $) und unter *API Keys* einen Schlüssel erstellen.
 2. **Konfiguration:** Den Schlüssel unter *Konfiguration* bei `api_key` eintragen. Für Push-Nachrichten bei `notify_service` deinen Handy-Dienst angeben, zum Beispiel `mobile_app_mein_handy`.

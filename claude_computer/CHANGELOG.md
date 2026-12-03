@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Fernsteuerung für Claude im Claude-Chat ohne API-Schlüssel: Aktionen über `/api/remote` (Desktop, Browser, Terminal), Bildschirm als Kamerabild unter `/cam/screen.jpg`
+- Anleitung für Claude unter `/api/remote`
+
 ## 1.0.1
 
 - Live-Bildschirm: X-Server läuft als derselbe Benutzer wie der VNC-Server, damit gemeinsamer Speicher funktioniert

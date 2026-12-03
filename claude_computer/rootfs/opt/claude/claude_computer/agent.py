@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import time
@@ -14,6 +15,7 @@ import anthropic
 from anthropic import AsyncAnthropic
 from anthropic.tools import ToolError
 from anthropic.tools.browser import BetaLocalFilePolicy
+from anthropic.types.beta import BetaToolUseBlock
 
 from . import config
 from .bash_tool import BashSession
@@ -133,6 +135,8 @@ class Agent:
         self.reply_offered_at = 0.0
         self._ha_state = ""
         self._ha_sent = 0.0
+        self._remote_lock = asyncio.Lock()
+        self._remote_counter = 0
         self.system = system_prompt(
             width=options.screen_width,
             height=options.screen_height,
@@ -887,6 +891,111 @@ class Agent:
             shot = self.store.save_shot(self.session, data)
             await self._update(event, shot=shot)
         return results
+
+    # -- remote control (Claude in a chat drives the desktop through Home Assistant) -----------------
+    @staticmethod
+    def _render_result(result: dict[str, Any]) -> str:
+        content = result.get("content")
+        if isinstance(content, str):
+            return content
+        parts: list[str] = []
+        for block in content or []:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "text":
+                parts.append(str(block.get("text", "")))
+            elif kind == "image":
+                parts.append("[Bild aufgenommen]")
+            elif kind == "browser_state":
+                tabs = block.get("tabs") or []
+                lines = [
+                    f"{'* ' if tab.get('active') else '  '}{tab.get('tab_id')}: {tab.get('title', '')} | {tab.get('url', '')}"
+                    for tab in tabs
+                ]
+                if lines:
+                    parts.append("Tabs (* = aktiv):\n" + "\n".join(lines))
+                changes = block.get("state_changes") or []
+                if changes:
+                    parts.append("Änderungen: " + json.dumps(changes, ensure_ascii=False)[:1500])
+            else:
+                parts.append(json.dumps(block, ensure_ascii=False)[:800])
+        return "\n".join(part for part in parts if part)
+
+    async def remote_batch(self, actions: list[Any]) -> list[dict[str, Any]]:
+        if self.busy:
+            return [{"ok": False, "text": "Die App arbeitet gerade selbst an einer Aufgabe. Stoppe sie zuerst."}]
+        results: list[dict[str, Any]] = []
+        async with self._remote_lock:
+            await self._set_status("running", "wird aus dem Chat gesteuert")
+            try:
+                for index, action in enumerate(actions):
+                    if not isinstance(action, dict):
+                        results.append({"ok": False, "text": "Jede Aktion muss ein Objekt sein."})
+                        break
+                    tool = str(action.get("tool") or action.get("toolset") or "").strip()
+                    name = str(action.get("name") or action.get("action") or "").strip()
+                    data = action.get("input") if isinstance(action.get("input"), dict) else {}
+                    if tool == "shell" or name == "shell":
+                        results.append(await self._remote_shell(data))
+                    elif tool in ("computer", "browser") and name:
+                        results.append(await self._remote_tool(tool, name, data))
+                    else:
+                        results.append({"tool": tool, "name": name, "ok": False, "text": 'Unbekannt. "tool" muss computer, browser oder shell sein, "name" das Werkzeug.'})
+                    if not results[-1].get("ok"):
+                        skipped = len(actions) - index - 1
+                        if skipped:
+                            results.append({"ok": False, "text": f"{skipped} weitere Aktion(en) nicht ausgeführt, weil diese fehlschlug."})
+                        break
+            finally:
+                self.store.save(self.session, with_messages=False)
+                await self._set_status("idle", "")
+        return results
+
+    async def _remote_shell(self, data: dict[str, Any]) -> dict[str, Any]:
+        command = str(data.get("command", ""))
+        try:
+            timeout = min(max(float(data.get("timeout", 120)), 1.0), 600.0)
+        except (TypeError, ValueError):
+            timeout = 120.0
+        label, icon = self._label(None, "bash", data)
+        event = await self._emit({"type": "action", "tool": "bash", "name": "bash", "label": label, "icon": icon, "state": "running", "command": _short(command, 2000), "remote": True})
+        if data.get("restart"):
+            await self.bash.restart()
+            output, is_error = "Das Terminal wurde neu gestartet.", False
+        else:
+            output, is_error = await self.bash.run(command, timeout=timeout)
+        await self._update(event, state="error" if is_error else "done", detail=_short(output, 1500))
+        return {"tool": "shell", "ok": not is_error, "text": output}
+
+    async def _remote_tool(self, toolset: str, name: str, data: dict[str, Any]) -> dict[str, Any]:
+        self._remote_counter += 1
+        block = BetaToolUseBlock(
+            type="tool_use", id=f"toolu_remote_{self._remote_counter:05d}", name=name, input=data, toolset_name=toolset
+        )
+        described = ""
+        target = data.get("target")
+        if toolset == "browser" and isinstance(target, dict) and target.get("type") == "ref":
+            described = await self.browser.describe_ref(str(target.get("ref")))
+            described = _short(described.split(" ", 1)[1].strip('"') if " " in described else described, 50)
+        label, icon = self._label(toolset, name, data, described)
+        event = await self._emit({"type": "action", "tool": toolset, "name": name, "label": label, "icon": icon, "state": "running", "remote": True})
+        toolset_obj = self.desktop if toolset == "computer" else self.browser
+        try:
+            result = dict(await toolset_obj.tool_result(block))
+        except Exception as exc:
+            log.exception("remote toolset call failed")
+            result = {"is_error": True, "content": f"Die Aktion ist fehlgeschlagen: {type(exc).__name__}"}
+        is_error = bool(result.get("is_error"))
+        shot = self._save_images(result)
+        text = self._render_result(result)
+        changes: dict[str, Any] = {"state": "error" if is_error else "done"}
+        if shot:
+            changes["shot"] = shot
+        if is_error or name in ("read_page", "find", "get_page_text"):
+            changes["detail"] = _short(text, 600)
+        await self._update(event, **changes)
+        return {"tool": toolset, "name": name, "ok": not is_error, "text": text}
 
     # -- direct desktop helpers for the user ------------------------------------------------------
     async def type_for_user(self, text: str) -> None:

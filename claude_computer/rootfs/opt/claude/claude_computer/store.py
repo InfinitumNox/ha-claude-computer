@@ -207,6 +207,20 @@ class Store:
         path = self.shots_dir / parts[0] / parts[1]
         return path if path.is_file() else None
 
+    # -- camera token --------------------------------------------------------------
+    def cam_token(self) -> str:
+        path = self.root / "cam_token"
+        try:
+            token = path.read_text().strip()
+            if len(token) >= 24:
+                return token
+        except OSError:
+            pass
+        token = secrets.token_urlsafe(24)
+        path.write_text(token)
+        os.chmod(path, 0o600)
+        return token
+
     # -- costs -----------------------------------------------------------------
     def add_cost(self, amount: float) -> float:
         today = datetime.now().strftime("%Y-%m-%d")
