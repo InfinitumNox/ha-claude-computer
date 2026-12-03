@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
@@ -44,6 +45,43 @@ CAPTURE_MEMBERS = {"screenshot", "zoom"}
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 BROWSER_NOT_EXECUTED = "Not executed: an earlier action in this turn failed."
 DIRECTIONS = {"up": "nach oben", "down": "nach unten", "left": "nach links", "right": "nach rechts"}
+# Confirmations from the SDK that carry no information for a chat ("Clicked.", "Pressed Return.", ...).
+TRIVIAL_RESULT = re.compile(
+    r"^(Clicked|Right-clicked|Middle-clicked|Double-clicked|Triple-clicked|Hovered|Dragged|Typed|Uploaded"
+    r"|Moved the mouse|(Left )?[Mm]ouse button (pressed|released)|Pressed [^\n]*|Held [^\n]*|Waited [^\n]*"
+    r"|Scrolled [^\n]*|Set the value of [^\n]*)\.$"
+)
+NAV_FAILED = re.compile(r"\(HTTP [45]\d\d\)")
+REMOTE_READ_ONLY = {
+    ("page", "find"), ("page", "read"), ("page", "elements"), ("browser", "read_page"), ("browser", "find"),
+    ("browser", "get_page_text"), ("browser", "list_tabs"), ("browser", "screenshot"), ("browser", "zoom"),
+    ("computer", "cursor_position"), ("computer", "screenshot"), ("computer", "zoom"),
+}
+
+
+def _change_line(change: Any) -> str:
+    """One short line for something that happened in the browser on the side (dialog, download, new tab)."""
+    data = change if isinstance(change, dict) else (change.to_dict() if hasattr(change, "to_dict") else {})
+    kind = str(data.get("type", ""))
+    if kind == "tab_opened":
+        return f"Neuer Tab: {data.get('tab_id', '')}"
+    if "dialog" in kind or "kind" in data and "message" in data:
+        return _short(f"Dialog weggeklickt ({data.get('kind', '')}): {data.get('message', '')}", 200)
+    if kind == "download_completed":
+        return _short(f"Download fertig: {data.get('path') or data.get('url', '')} ({data.get('size_bytes', '?')} Bytes)", 220)
+    if kind == "download_failed":
+        return _short(f"Download fehlgeschlagen: {data.get('url', '')}", 200)
+    if kind == "download_started":
+        return ""
+    details = ", ".join(f"{k}={v}" for k, v in data.items() if k != "type" and v not in (None, ""))
+    return _short(f"{kind}: {details}", 200)
+
+
+def _int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        return min(max(int(value), low), high)
+    except (TypeError, ValueError):
+        return default
 
 
 class StopRun(Exception):
@@ -137,6 +175,7 @@ class Agent:
         self._ha_sent = 0.0
         self._remote_lock = asyncio.Lock()
         self._remote_counter = 0
+        self.remote_view: tuple[int, int, int, int] | None = None
         self.system = system_prompt(
             width=options.screen_width,
             height=options.screen_height,
@@ -893,66 +932,122 @@ class Agent:
         return results
 
     # -- remote control (Claude in a chat drives the desktop through Home Assistant) -----------------
-    @staticmethod
-    def _render_result(result: dict[str, Any]) -> str:
+    # Every answer here ends up in a chat, so it is kept as short as possible: no echo of the request,
+    # no tab lists, no confirmations that say nothing beyond "it worked".
+    def _compact_result(self, toolset: str, name: str, result: dict[str, Any]) -> str:
         content = result.get("content")
-        if isinstance(content, str):
-            return content
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
+        is_error = bool(result.get("is_error"))
         parts: list[str] = []
-        for block in content or []:
+        for block in blocks:
             if not isinstance(block, dict):
                 continue
             kind = block.get("type")
             if kind == "text":
-                parts.append(str(block.get("text", "")))
+                text = str(block.get("text", "")).strip()
+                if not text:
+                    continue
+                if not is_error and (TRIVIAL_RESULT.match(text) or (name == "navigate" and text.startswith("Navigated to") and not NAV_FAILED.search(text))):
+                    continue
+                parts.append(text)
             elif kind == "image":
-                parts.append("[Bild aufgenommen]")
+                parts.append("[Bild: über ha_get_camera_image ansehen]")
             elif kind == "browser_state":
-                tabs = block.get("tabs") or []
-                lines = [
-                    f"{'* ' if tab.get('active') else '  '}{tab.get('tab_id')}: {tab.get('title', '')} | {tab.get('url', '')}"
-                    for tab in tabs
-                ]
-                if lines:
-                    parts.append("Tabs (* = aktiv):\n" + "\n".join(lines))
-                changes = block.get("state_changes") or []
-                if changes:
-                    parts.append("Änderungen: " + json.dumps(changes, ensure_ascii=False)[:1500])
+                if name == "list_tabs":
+                    for tab in block.get("tabs") or []:
+                        mark = "*" if tab.get("active") else " "
+                        parts.append(f"{mark}{tab.get('tab_id')}: {_short(tab.get('title', ''), 50)} | {_short(tab.get('url', ''), 90)}")
+                parts.extend(_change_line(change) for change in block.get("state_changes") or [])
             else:
-                parts.append(json.dumps(block, ensure_ascii=False)[:800])
-        return "\n".join(part for part in parts if part)
+                parts.append(_short(json.dumps(block, ensure_ascii=False), 300))
+        text = "\n".join(part for part in parts if part)
+        if name == "get_page_text" and len(text) > 6000:
+            text = text[:6000] + '\n[gekürzt, weiter mit page read und "from"]'
+        return text
 
-    async def remote_batch(self, actions: list[Any]) -> list[dict[str, Any]]:
+    def _remote_view(self, data: dict[str, Any]) -> tuple[bool, str]:
+        zoom = data.get("zoom")
+        if zoom in (None, "", "full", "voll", False) or zoom == []:
+            self.remote_view = None
+            return True, ""
+        width, height = self.options.screen_width, self.options.screen_height
+        try:
+            values = [int(round(float(v))) for v in zoom]
+        except (TypeError, ValueError):
+            values = []
+        if len(values) == 2:
+            size = data.get("size") if isinstance(data.get("size"), (list, tuple)) else (480, 300)
+            try:
+                w, h = int(size[0]), int(size[1])
+            except (TypeError, ValueError, IndexError):
+                w, h = 480, 300
+            w, h = min(max(w, 64), width), min(max(h, 48), height)
+            x0 = min(max(values[0] - w // 2, 0), width - w)
+            y0 = min(max(values[1] - h // 2, 0), height - h)
+            region = (x0, y0, x0 + w, y0 + h)
+        elif len(values) == 4:
+            x0, x1 = sorted((min(max(values[0], 0), width), min(max(values[2], 0), width)))
+            y0, y1 = sorted((min(max(values[1], 0), height), min(max(values[3], 0), height)))
+            if x1 - x0 < 16 or y1 - y0 < 16:
+                return False, "Der Ausschnitt ist zu klein."
+            region = (x0, y0, x1, y1)
+        else:
+            return False, 'zoom erwartet [x, y] (Mitte) oder [x0, y0, x1, y1].'
+        self.remote_view = region
+        return True, ""
+
+    async def remote_batch(self, actions: list[Any]) -> str:
         if self.busy:
-            return [{"ok": False, "text": "Die App arbeitet gerade selbst an einer Aufgabe. Stoppe sie zuerst."}]
-        results: list[dict[str, Any]] = []
+            return "Fehler: Die App arbeitet gerade selbst an einer Aufgabe. Stoppe sie zuerst."
+        lines: list[str] = []
+        moved = False
+        browser_changed = False
         async with self._remote_lock:
+            self.remote_view = None
             await self._set_status("running", "wird aus dem Chat gesteuert")
             try:
-                for index, action in enumerate(actions):
+                for index, action in enumerate(actions, start=1):
+                    prefix = f"{index}: " if len(actions) > 1 else ""
                     if not isinstance(action, dict):
-                        results.append({"ok": False, "text": "Jede Aktion muss ein Objekt sein."})
-                        break
-                    tool = str(action.get("tool") or action.get("toolset") or "").strip()
-                    name = str(action.get("name") or action.get("action") or "").strip()
-                    data = action.get("input") if isinstance(action.get("input"), dict) else {}
-                    if tool == "shell" or name == "shell":
-                        results.append(await self._remote_shell(data))
-                    elif tool in ("computer", "browser") and name:
-                        results.append(await self._remote_tool(tool, name, data))
+                        ok, text, tool, name = False, "Jede Aktion muss ein Objekt sein.", "", ""
                     else:
-                        results.append({"tool": tool, "name": name, "ok": False, "text": 'Unbekannt. "tool" muss computer, browser oder shell sein, "name" das Werkzeug.'})
-                    if not results[-1].get("ok"):
-                        skipped = len(actions) - index - 1
-                        if skipped:
-                            results.append({"ok": False, "text": f"{skipped} weitere Aktion(en) nicht ausgeführt, weil diese fehlschlug."})
+                        tool = str(action.get("tool") or action.get("toolset") or "").strip()
+                        name = str(action.get("name") or action.get("action") or "").strip()
+                        data = action.get("input") if isinstance(action.get("input"), dict) else {}
+                        if tool == "shell" or name == "shell":
+                            ok, text = await self._remote_shell(data)
+                        elif tool == "view":
+                            ok, text = self._remote_view(data)
+                        elif tool == "page":
+                            ok, text = await self._remote_page(name, data)
+                        elif tool in ("computer", "browser") and name:
+                            ok, text = await self._remote_tool(tool, name, data)
+                        else:
+                            ok, text = False, '"tool" muss page, computer, browser, shell oder view sein.'
+                    if tool in ("computer", "browser", "page") and (tool, name) not in REMOTE_READ_ONLY:
+                        moved = True
+                        browser_changed = browser_changed or tool in ("browser", "page")
+                    if not ok:
+                        lines.append(f"{prefix}Fehler: {text}")
+                        if index < len(actions):
+                            lines.append(f"{len(actions) - index} weitere nicht ausgeführt.")
                         break
+                    if text:
+                        lines.append(prefix + text)
+                if moved:
+                    await self.desktop.wait_stable()
+                if browser_changed:
+                    page = await self.browser.page_line()
+                    if page:
+                        lines.append("Seite: " + page)
+                if self.remote_view:
+                    lines.append("Kamera: Ausschnitt [{},{},{},{}]".format(*self.remote_view))
             finally:
                 self.store.save(self.session, with_messages=False)
                 await self._set_status("idle", "")
-        return results
+        return "\n".join(lines) or "ok"
 
-    async def _remote_shell(self, data: dict[str, Any]) -> dict[str, Any]:
+    async def _remote_shell(self, data: dict[str, Any]) -> tuple[bool, str]:
         command = str(data.get("command", ""))
         try:
             timeout = min(max(float(data.get("timeout", 120)), 1.0), 600.0)
@@ -966,9 +1061,68 @@ class Agent:
         else:
             output, is_error = await self.bash.run(command, timeout=timeout)
         await self._update(event, state="error" if is_error else "done", detail=_short(output, 1500))
-        return {"tool": "shell", "ok": not is_error, "text": output}
+        output = output.strip()
+        if len(output) > 6000:
+            output = output[:2000] + "\n…[gekürzt]…\n" + output[-3500:]
+        return not is_error, output
 
-    async def _remote_tool(self, toolset: str, name: str, data: dict[str, Any]) -> dict[str, Any]:
+    async def _remote_page(self, name: str, data: dict[str, Any]) -> tuple[bool, str]:
+        if name in ("open", "back", "forward", "reload"):
+            url = str(data.get("url") or "") if name == "open" else name
+            if not url:
+                return False, '"url" fehlt.'
+            return await self._remote_tool("browser", "navigate", {"url": url})
+        if self.user_control:
+            return False, "Der Nutzer steuert den Computer gerade selbst."
+        label, icon = self._page_label(name, data)
+        event = await self._emit({"type": "action", "tool": "browser", "name": name, "label": label, "icon": icon, "state": "running", "remote": True})
+        browser = self.browser
+        try:
+            if name == "find":
+                text = await browser.remote_find(str(data.get("text") or data.get("query") or ""), _int(data.get("limit"), 5, 1, 30))
+            elif name == "click":
+                text = await browser.remote_click(str(data.get("text") or ""), str(data.get("ref") or ""))
+            elif name == "fill":
+                text = await browser.remote_fill(
+                    str(data.get("field") or ""), str(data.get("ref") or ""), data.get("value", ""), bool(data.get("submit"))
+                )
+            elif name == "read":
+                text = await browser.remote_read(data.get("max", 2000), data.get("from", 0), str(data.get("query") or ""))
+            elif name == "elements":
+                text = await browser.remote_elements(_int(data.get("limit"), 30, 1, 150))
+            elif name == "scroll":
+                text = await browser.remote_scroll(str(data.get("dir") or data.get("direction") or "down"), data.get("pages", 1))
+            else:
+                await self._update(event, state="error", detail="unbekannt")
+                return False, "page kennt: open, back, find, click, fill, read, elements, scroll."
+            ok = True
+        except ToolError as exc:
+            ok, text = False, str(exc)
+        except Exception as exc:
+            log.exception("remote page action failed")
+            ok, text = False, f"Fehlgeschlagen: {type(exc).__name__}"
+        side = [line for line in (_change_line(change) for change in browser.take_changes()) if line]
+        if side:
+            text = "\n".join([text, *side]) if text else "\n".join(side)
+        changes: dict[str, Any] = {"state": "done" if ok else "error"}
+        if not ok or name in ("find", "read", "elements"):
+            changes["detail"] = _short(text, 600)
+        await self._update(event, **changes)
+        return ok, text
+
+    @staticmethod
+    def _page_label(name: str, data: dict[str, Any]) -> tuple[str, str]:
+        what = _short(str(data.get("text") or data.get("field") or data.get("ref") or ""), 50)
+        return {
+            "find": (f"Sucht „{what}“", "search"),
+            "click": (f"Klickt auf „{what}“", "click"),
+            "fill": (f"Füllt „{what or 'das Feld'}“ aus", "type"),
+            "read": ("Liest die Seite", "read"),
+            "elements": ("Prüft die Bedienelemente", "read"),
+            "scroll": (f"Scrollt {DIRECTIONS.get(str(data.get('dir') or 'down'), '')}", "scroll"),
+        }.get(name, (name, "dot"))
+
+    async def _remote_tool(self, toolset: str, name: str, data: dict[str, Any]) -> tuple[bool, str]:
         self._remote_counter += 1
         block = BetaToolUseBlock(
             type="tool_use", id=f"toolu_remote_{self._remote_counter:05d}", name=name, input=data, toolset_name=toolset
@@ -988,14 +1142,14 @@ class Agent:
             result = {"is_error": True, "content": f"Die Aktion ist fehlgeschlagen: {type(exc).__name__}"}
         is_error = bool(result.get("is_error"))
         shot = self._save_images(result)
-        text = self._render_result(result)
+        text = self._compact_result(toolset, name, result)
         changes: dict[str, Any] = {"state": "error" if is_error else "done"}
         if shot:
             changes["shot"] = shot
         if is_error or name in ("read_page", "find", "get_page_text"):
             changes["detail"] = _short(text, 600)
         await self._update(event, **changes)
-        return {"tool": toolset, "name": name, "ok": not is_error, "text": text}
+        return not is_error, text
 
     # -- direct desktop helpers for the user ------------------------------------------------------
     async def type_for_user(self, text: str) -> None:

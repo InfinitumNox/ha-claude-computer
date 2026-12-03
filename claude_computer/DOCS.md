@@ -11,6 +11,15 @@ Claude bekommt einen eigenen kleinen Linux-Computer mit Browser und Desktop-Prog
 
 Unter Einstellungen → Geräte & Dienste → Integration hinzufügen → **Generic Camera** eine Kamera mit dem Namen „Claude Computer“ anlegen. Als Standbild-URL die Adresse eintragen, die die App unter `/api/remote/camera-url` meldet (`http://<app-hostname>:8099/cam/screen.jpg?token=…`). Der Token schützt das Bild, er liegt in `/data/state/cam_token` der App.
 
+### Sparsam steuern
+
+Im Claude-Chat kostet vor allem jedes Bild Nutzung, und es bleibt bis zum Ende der Unterhaltung im Verlauf. Die Fernsteuerung ist deshalb auf wenig Text und kleine Bilder ausgelegt:
+
+- **Browser ohne Bild:** Mit `page` findet, klickt und füllt Claude Elemente über ihren sichtbaren Text (`find`, `click`, `fill`) und liest gezielt Stellen einer Seite (`read` mit `query`). Die Antwort enthält Titel und Adresse der Seite, oft braucht es danach gar kein Bild.
+- **Kleine Bilder:** Für die Übersicht reicht das Kamerabild in halber Größe (640×400). Kleine Schrift liest Claude über einen Ausschnitt (`view` mit `zoom`), der nur für den nächsten Blick gilt.
+- **Knappe Antworten:** Die App meldet nur Ergebnisse und Fehler, ohne Tab-Listen und ohne Bestätigungen wie „Geklickt“. Nach Aktionen wartet sie, bis der Bildschirm ruhig ist, damit ein einziger Blick reicht.
+- **Neue Unterhaltung je Aufgabe:** Ein langer Chat schleppt alle bisherigen Bilder mit. Für eine neue Aufgabe lohnt sich ein neuer Chat.
+
 ## Einrichtung (eigener Chat mit API-Schlüssel)
 
 1. **API-Schlüssel holen:** Auf [platform.claude.com](https://platform.claude.com) anmelden, Guthaben aufladen (ab 5 $) und unter *API Keys* einen Schlüssel erstellen.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- Sparmodus für die Steuerung aus dem Claude-Chat: neue Aktionen `page` (open, back, find, click, fill, read, elements, scroll), die Elemente über ihren Text finden und bedienen, ohne Bild
+- Kamera-Ausschnitt mit `view` und `zoom`: kleine Bilder statt ganzer Bildschirm, gilt bis zur nächsten Aktion
+- Knappe Antworten als Text: keine Tab-Listen und keine leeren Bestätigungen mehr, dafür Titel und Adresse der Seite, Dialoge und Downloads in einer Zeile
+- Nach Aktionen wartet die App, bis der Bildschirm ruhig ist
+- Kürzere Anleitung unter `/api/remote`, lange Terminal- und Seitentexte werden gekürzt
+
 ## 1.1.0
 
 - Fernsteuerung für Claude im Claude-Chat ohne API-Schlüssel: Aktionen über `/api/remote` (Desktop, Browser, Terminal), Bildschirm als Kamerabild unter `/cam/screen.jpg`

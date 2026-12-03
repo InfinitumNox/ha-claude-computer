@@ -15,7 +15,7 @@ from anthropic.tools.computer import (
     BetaScreenshotResult,
     BetaToolsetCallContext,
 )
-from PIL import Image, ImageGrab
+from PIL import Image, ImageChops, ImageGrab
 
 KEY_ALIASES = {
     "enter": "Return",
@@ -177,11 +177,33 @@ class XdoDesktop(BetaAsyncAbstractComputerToolset20260801):
             image = image.resize((self.width, self.height))
         return image
 
-    async def capture_jpeg(self, quality: int = 80) -> bytes:
+    async def capture_jpeg(self, quality: int = 80, region: tuple[int, int, int, int] | None = None) -> bytes:
         image = await asyncio.to_thread(self._grab)
+        if region is not None:
+            image = image.crop(region)
         buffer = io.BytesIO()
         await asyncio.to_thread(image.save, buffer, "JPEG", quality=quality, optimize=True)
         return buffer.getvalue()
+
+    def _thumb(self) -> Image.Image:
+        return ImageGrab.grab(xdisplay=self.display).convert("L").resize((160, 100), Image.BILINEAR)
+
+    async def wait_stable(self, timeout: float = 2.5, interval: float = 0.25) -> bool:
+        """Waits until the screen stops changing (a blinking caret or a ticking clock does not count)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        try:
+            previous = await asyncio.to_thread(self._thumb)
+            while loop.time() < deadline:
+                await asyncio.sleep(interval)
+                current = await asyncio.to_thread(self._thumb)
+                changed = ImageChops.difference(current, previous).point(lambda v: 255 if v > 24 else 0).histogram()[255]
+                if changed <= 12:
+                    return True
+                previous = current
+        except Exception:
+            return False
+        return False
 
     async def _click(self, coordinate: list[int] | None, text: str | None, button: str, repeat: int) -> None:
         await self._move(coordinate)

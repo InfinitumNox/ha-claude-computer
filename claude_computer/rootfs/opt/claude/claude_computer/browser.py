@@ -11,6 +11,7 @@ import os
 import pwd
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -170,6 +171,91 @@ def _give_to_desktop_user(path: Path) -> None:
         os.chown(path, entry.pw_uid, entry.pw_gid)
     except (KeyError, OSError):
         pass
+
+
+# -- compact helpers for remote control from a chat ------------------------------------------------
+FIELD_ROLES = {"textbox", "searchbox", "combobox", "spinbutton", "checkbox", "radio", "switch", "listbox", "slider"}
+TEXT_FIELD_ROLES = {"textbox", "searchbox", "combobox", "spinbutton"}
+
+
+def _clip(text: Any, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _norm(text: Any) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _words(query: str) -> list[str]:
+    return [word for word in re.split(r"[^\wäöüß]+", query.lower()) if len(word) > 1]
+
+
+def rank_elements(query: str, items: list[dict[str, Any]], roles: set[str] | None = None) -> list[tuple[float, dict[str, Any]]]:
+    """Page elements scored against a short description, best first; ties keep the page order."""
+    phrase = _norm(query)
+    words = _words(query)
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for item in items:
+        if roles is not None and item.get("role") not in roles:
+            continue
+        name = _norm(item.get("name"))
+        hay = str(item.get("hay", ""))
+        score = 0.0
+        if phrase and name == phrase:
+            score += 20
+        elif phrase and name.startswith(phrase):
+            score += 10
+        elif phrase and phrase in name:
+            score += 8
+        elif phrase and phrase in hay:
+            score += 6
+        for word in words:
+            if word in name:
+                score += 3
+            elif word in hay:
+                score += 1.5
+        if score > 0:
+            score += (0.5 if item.get("interactive") else 0) + (0.25 if item.get("inView") else 0)
+            ranked.append((score, item))
+    ranked.sort(key=lambda pair: -pair[0])
+    return ranked
+
+
+def compact_line(item: dict[str, Any]) -> str:
+    """`ref_12 link "Wetter"` plus short state, without long attributes such as link targets."""
+    line = str(item.get("line", ""))
+    extra = line.split("]", 1)[1] if "]" in line else ""
+    extra = re.sub(r'\s*href="[^"]*"', "", extra)
+    extra = re.sub(r"\boffscreen\b", "", extra).strip()
+    text = f"{item.get('ref')} {item.get('role', '')}"
+    name = _clip(item.get("name"), 50)
+    if name:
+        text += f' "{name}"'
+    if extra:
+        text += " " + _clip(extra, 60)
+    if not item.get("inView"):
+        text += " (außerhalb)"
+    return text
+
+
+def pick_element(items: list[dict[str, Any]], text: str, roles: set[str] | None) -> tuple[dict[str, Any] | None, str]:
+    """The element a description means, or None and the choices when that is not clear."""
+    ranked = rank_elements(text, items, roles)
+    ranked = [pair for pair in ranked if pair[1].get("interactive")] or ranked
+    if not ranked:
+        return None, f'Nichts gefunden für "{text}".'
+    best_score, best = ranked[0]
+    strong = best_score >= 8
+    margin = 0.01 if strong else 2
+    rivals = [
+        item for score, item in ranked[1:]
+        if score >= best_score - margin and _norm(item.get("name")) != _norm(best.get("name"))
+    ]
+    if rivals or best_score < 3:
+        options = "\n".join(compact_line(item) for _score, item in ranked[:5])
+        return None, f'"{text}" ist nicht eindeutig, nichts ausgeführt. Mit "ref" wählen:\n{options}'
+    return best, ""
 
 
 def _net_error(error: Exception) -> str:
@@ -738,6 +824,197 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
             except PlaywrightError:
                 pass
         return None
+
+    # -- compact remote helpers: short answers for Claude in a chat -----------------------------
+    async def page_line(self) -> str:
+        """`title | url` of the active tab, plus the tab count when several are open."""
+        if not self.connected:
+            return ""
+        pages = [p for p in self._pages.values() if not p.is_closed()]
+        page = self._active if self._active is not None and not self._active.is_closed() else (pages[-1] if pages else None)
+        if page is None:
+            return ""
+        try:
+            title = await asyncio.wait_for(page.title(), 2)
+        except Exception:
+            title = ""
+        line = f"{_clip(title, 70)} | {_clip(page.url, 120)}"
+        if len(pages) > 1:
+            line += f" | {len(pages)} Tabs, aktiv {self._tab_id(page)}"
+        return line
+
+    def take_changes(self) -> list[Any]:
+        """Dialogs, downloads and new tabs since the last report, for callers outside the toolset."""
+        open_ids = {self._ids.get(id(p)) for p in self._pages.values() if not p.is_closed()}
+        changes, self._changes = self._changes, []
+        return [c for c in changes if not (isinstance(c, dict) and c.get("type") == "tab_opened" and c.get("tab_id") not in open_ids)]
+
+    async def _candidates(self, page: Page) -> list[dict[str, Any]]:
+        return list(await self._script(page, "() => window.__cc.candidates()") or [])
+
+    async def _after_action(self, page: Page, before: str) -> None:
+        await self._settle(page)
+        if page.url != before:
+            try:
+                await page.wait_for_load_state("load", timeout=5000)
+            except Exception:
+                pass
+
+    async def remote_find(self, text: str, limit: int = 5) -> str:
+        text = text.strip()
+        if not text:
+            raise ToolError('"text" fehlt.')
+        page = await self._page(None, front=False)
+        ranked = rank_elements(text, await self._candidates(page))
+        if not ranked:
+            return f'Nichts gefunden für "{text}".'
+        lines = [compact_line(item) for _score, item in ranked[:limit]]
+        if len(ranked) > limit:
+            lines.append(f"(+{len(ranked) - limit} weitere)")
+        return "\n".join(lines)
+
+    async def remote_elements(self, limit: int = 30) -> str:
+        page = await self._page(None, front=False)
+        items = [i for i in await self._candidates(page) if i.get("interactive") and i.get("inView")]
+        if not items:
+            return "Keine bedienbaren Elemente im sichtbaren Bereich."
+        lines = [compact_line(item) for item in items[:limit]]
+        if len(items) > limit:
+            lines.append(f"(+{len(items) - limit} weitere)")
+        return "\n".join(lines)
+
+    async def remote_click(self, text: str = "", ref: str = "") -> str:
+        page = await self._page(None)
+        if ref:
+            label = str(await self._script(page, "(ref) => window.__cc.describe(ref)", ref) or ref)
+        else:
+            if not text.strip():
+                raise ToolError('"text" oder "ref" angeben.')
+            item, problem = pick_element(await self._candidates(page), text.strip(), None)
+            if item is None:
+                raise ToolError(problem)
+            ref = str(item["ref"])
+            label = f"{item.get('role', '')} \"{_clip(item.get('name'), 50)}\""
+        x, y, note = await self._point(page, SimpleNamespace(type="ref", ref=ref))
+        before = page.url
+        await page.mouse.click(x, y, delay=40)
+        await self._after_action(page, before)
+        return f"Geklickt: {label}{note}"
+
+    async def remote_fill(self, field: str = "", ref: str = "", value: Any = "", submit: bool = False) -> str:
+        page = await self._page(None)
+        if ref:
+            label = str(await self._script(page, "(ref) => window.__cc.describe(ref)", ref) or ref)
+        else:
+            items = await self._candidates(page)
+            if field.strip():
+                item, problem = pick_element(items, field.strip(), FIELD_ROLES)
+                if item is None:
+                    raise ToolError(problem)
+            else:
+                visible = [i for i in items if i.get("role") in TEXT_FIELD_ROLES and i.get("inView")]
+                if not visible:
+                    raise ToolError('Kein sichtbares Eingabefeld. Mit "field" oder "ref" angeben.')
+                item = visible[0]
+            ref = str(item["ref"])
+            label = f"{item.get('role', '')} \"{_clip(item.get('name'), 50)}\""
+        kind = await self._script(
+            page,
+            "(ref) => { const el = window.__cc.element(ref); if (!el) return null; return { tag: el.tagName, "
+            "type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '' }; }",
+            ref,
+        )
+        if not kind:
+            raise ToolError(f"{ref} wurde nicht gefunden. Die Seite hat sich wohl geändert: neu suchen.")
+        secret = kind.get("type") == "password"
+        if kind.get("tag") == "SELECT" or kind.get("type") in ("checkbox", "radio") or kind.get("role") in ("checkbox", "switch"):
+            result = await self._script(page, "([ref, value]) => window.__cc.setValue(ref, value)", [ref, value])
+            error = result.get("error") if isinstance(result, dict) else "unknown"
+            if error == "no_option":
+                raise ToolError("Keine passende Auswahl. Möglich: " + ", ".join(result.get("options", [])))
+            if error:
+                raise ToolError(f"{label} lässt sich nicht direkt setzen. Anklicken und tippen.")
+            shown = _clip(result.get("value", value), 60)
+        else:
+            x, y, _note = await self._point(page, SimpleNamespace(type="ref", ref=ref))
+            await page.mouse.click(x, y, delay=30)
+            await page.keyboard.press("Control+a")
+            text = str(value)
+            if text:
+                await page.keyboard.type(text, delay=6 if len(text) < 200 else 0)
+            else:
+                await page.keyboard.press("Backspace")
+            shown = "••••" if secret else _clip(text, 60)
+        out = f'Ausgefüllt: {label} = "{shown}"'
+        if submit:
+            before = page.url
+            await page.keyboard.press("Enter")
+            await self._after_action(page, before)
+            out += ", Enter gedrückt"
+        return out
+
+    async def remote_read(self, max_chars: Any = 2000, start: Any = 0, query: str = "") -> str:
+        page = await self._page(None, front=False)
+        data = await self._script(page, "() => window.__cc.pageText()")
+        text = re.sub(r"\n\s*\n+", "\n", str(data.get("text", "")))
+        head = f"{_clip(data.get('title'), 70)} | {_clip(data.get('url'), 120)}"
+        try:
+            limit = min(max(int(max_chars), 200), 12_000)
+        except (TypeError, ValueError):
+            limit = 2000
+        if query.strip():
+            words = _words(query) or [query.strip().lower()]
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            hits = [sum(1 for word in words if word in line.lower()) for line in lines]
+            best = max(hits, default=0)
+            if best == 0:
+                return f'{head}\nNichts gefunden für "{query}" ({len(text)} Zeichen Text).'
+            need = max(1, min(best, (len(words) + 1) // 2))
+            keep: set[int] = set()
+            for index, count in enumerate(hits):
+                if count >= need:
+                    keep.update((index - 1, index, index + 1))
+            out: list[str] = []
+            size, last = 0, None
+            for index in sorted(i for i in keep if 0 <= i < len(lines)):
+                line = _clip(lines[index], 300)
+                if size + len(line) > limit:
+                    out.append("[gekürzt]")
+                    break
+                if last is not None and index != last + 1:
+                    out.append("…")
+                out.append(line)
+                size += len(line) + 1
+                last = index
+            return head + "\n" + "\n".join(out)
+        try:
+            first = max(0, int(start))
+        except (TypeError, ValueError):
+            first = 0
+        chunk = text[first : first + limit]
+        end = first + len(chunk)
+        info = f"Zeichen {first}–{end} von {len(text)}"
+        if end < len(text):
+            info += f', weiter mit "from": {end}'
+        return f"{head}\n{chunk}\n[{info}]"
+
+    async def remote_scroll(self, direction: str = "down", pages: Any = 1) -> str:
+        page = await self._page(None)
+        sign = {"down": 1, "up": -1, "runter": 1, "hoch": -1}.get(direction.lower())
+        if sign is None:
+            raise ToolError('"dir" muss down oder up sein.')
+        try:
+            amount = min(max(float(pages), 0.2), 10.0)
+        except (TypeError, ValueError):
+            amount = 1.0
+        width, height = await self._viewport(page)
+        await page.mouse.move(width // 2, height // 2)
+        await page.mouse.wheel(0, sign * int(height * 0.8 * amount))
+        await asyncio.sleep(0.4)
+        y, end = await page.evaluate(
+            "() => [Math.round(window.scrollY), Math.max(0, Math.round(document.documentElement.scrollHeight - window.innerHeight))]"
+        )
+        return f"Scrollposition {y} von {end}"
 
     # -- for the UI -------------------------------------------------------------------
     async def describe_ref(self, ref: str) -> str:
