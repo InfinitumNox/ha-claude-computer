@@ -1,0 +1,64 @@
+# Claude Computer
+
+Claude bekommt einen eigenen kleinen Linux-Computer mit Browser und Desktop-Programmen, der als App in Home Assistant läuft. Du gibst Aufgaben im Chat, schaust in der Seitenleiste live zu und beantwortest Rückfragen direkt auf dem Handy.
+
+## Einrichtung
+
+1. **API-Schlüssel holen:** Auf [platform.claude.com](https://platform.claude.com) anmelden, Guthaben aufladen (ab 5 $) und unter *API Keys* einen Schlüssel erstellen.
+2. **Konfiguration:** Den Schlüssel unter *Konfiguration* bei `api_key` eintragen. Für Push-Nachrichten bei `notify_service` deinen Handy-Dienst angeben, zum Beispiel `mobile_app_mein_handy`.
+3. **Starten:** App starten und *In Seitenleiste anzeigen* einschalten. Der Eintrag heißt „Claude“.
+
+Der erste Start dauert auf einem Raspberry Pi einige Minuten, weil Home Assistant das Image baut.
+
+## Bedienung
+
+- **Chat:** Aufgabe eintippen und senden. Während Claude arbeitet, kannst du Hinweise schicken, die beim nächsten Schritt berücksichtigt werden. Mit „Neu“ beginnst du eine frische Unterhaltung ohne Vorwissen.
+- **Bildschirm:** Zeigt den Desktop live. Mit **Selbst steuern** übernimmst du Maus und Tastatur, etwa um dich auf einer Webseite anzumelden. Claude pausiert so lange. **Text eingeben** tippt Text oder Passwörter in das aktive Feld, ohne dass sie im Chat landen.
+- **Rückfragen:** Vor Käufen, dem Versenden von Nachrichten, dem Löschen von Daten und ähnlichen Schritten fragt Claude nach. Die Frage erscheint im Chat und, wenn du gerade nicht hinschaust, als Push-Nachricht mit Antwort-Knöpfen.
+- **Dateien:** Im Menü unter *Dateien* findest du Downloads und kannst Dateien für Claude hochladen. Der Ordner `/share/claude_computer` ist zusätzlich mit Home Assistant geteilt.
+- **Verlauf:** Frühere Unterhaltungen lassen sich wieder öffnen und fortsetzen.
+
+## Aufgaben aus Home Assistant
+
+Jede Automation und jedes Skript kann Claude eine Aufgabe geben:
+
+```yaml
+event: claude_computer_task
+event_data:
+  task: "Prüfe, ob es für meinen Router eine neue Firmware gibt"
+```
+
+Mit `new_session: false` hängt Claude die Aufgabe an die laufende Unterhaltung an. Wenn Claude fertig ist, kommt das Ergebnis als Push-Nachricht. Auf die Nachricht kannst du direkt antworten.
+
+Der Sensor `sensor.claude_computer` zeigt den Zustand (`bereit`, `arbeitet`, `wartet auf Antwort`, `pausiert`) und die Kosten des Tages.
+
+## Optionen
+
+| Option | Bedeutung |
+| --- | --- |
+| `api_key` | Anthropic-API-Schlüssel |
+| `model` | Standardmodell: Sonnet 5.5 (empfohlen), Opus 5.5 (stärker, teurer), Haiku 5.5 (günstig) |
+| `effort` | Denkaufwand: `low`, `medium`, `high`, `xhigh` |
+| `notify_service` | Dienst für Push-Nachrichten, ohne `notify.` |
+| `screen_resolution` | Auflösung des Desktops, empfohlen `1280x800` |
+| `max_steps` | Schritte je Aufgabe, danach fragt Claude nach |
+| `max_cost_usd` | Kosten je Aufgabe in US-Dollar, danach fragt Claude nach |
+| `allow_local_network` | Erlaubt dem Browser-Werkzeug Adressen im Heimnetz |
+| `show_thinking` | Zeigt Zusammenfassungen von Claudes Überlegungen |
+
+## Kosten
+
+Die App nutzt die Claude-API und wird nach Verbrauch abgerechnet, nicht über ein Claude-Abo. Bildschirmfotos machen den größten Teil aus. Eine einfache Web-Aufgabe mit Sonnet 5.5 kostet typischerweise einige Cent, lange Aufgaben mit vielen Schritten mehr. Die Kosten jeder Aufgabe stehen im Chat, die Tageskosten oben rechts. Das Kostenlimit je Aufgabe schützt vor Überraschungen.
+
+## Sicherheit
+
+- Claude arbeitet als Benutzer ohne Root-Rechte in einem eigenen Container. Der Zugang zu Home Assistant und der API-Schlüssel sind für Claudes Terminal und den Browser nicht erreichbar.
+- Die Oberfläche ist nur über Home Assistant erreichbar (Ingress), es werden keine Ports geöffnet.
+- Webseiten können versuchen, Claude mit versteckten Anweisungen zu beeinflussen. Claude ist angewiesen, solche Inhalte zu ignorieren und vor folgenreichen Schritten zu fragen. Melde dich trotzdem nur bei Diensten an, bei denen du Claude vertraust, und am besten nicht bei Bank oder Haupt-E-Mail-Konto.
+- Das Heimnetz ist für das Browser-Werkzeug standardmäßig gesperrt.
+
+## Grenzen
+
+- Der Desktop ist Linux: Windows-Programme laufen hier nicht.
+- Auf dem Raspberry Pi 4 ist der Browser spürbar langsamer als auf einem PC. Die App braucht im Betrieb etwa 600 MB bis 1 GB Arbeitsspeicher.
+- Programme, die Claude im Terminal nachinstalliert, sind nach einem Neustart der App wieder weg. Dateien im Home-Ordner bleiben erhalten.

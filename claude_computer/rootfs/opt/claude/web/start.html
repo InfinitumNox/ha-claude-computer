@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Claude Computer</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid; place-items: center;
+      font-family: "DejaVu Sans", system-ui, sans-serif; color: #e9ebf0;
+      background: radial-gradient(1200px 700px at 30% 20%, #2a2f3b 0%, #161920 55%, #0f1115 100%);
+    }
+    .card { text-align: center; }
+    .mark {
+      width: 84px; height: 84px; margin: 0 auto 22px; border-radius: 22px; display: grid; place-items: center;
+      background: linear-gradient(140deg, #e08462, #ad4b30); box-shadow: 0 18px 40px rgba(217, 119, 87, 0.35);
+    }
+    h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; letter-spacing: 0.2px; }
+    p { margin: 0; color: #9aa2b1; font-size: 16px; }
+    .clock { margin-top: 26px; font-size: 44px; font-weight: 300; letter-spacing: 1px; }
+    .date { color: #9aa2b1; font-size: 15px; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="mark">
+      <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2.5" y="3.5" width="19" height="13" rx="2.5"/><path d="M8 20.5h8M12 16.5v4"/>
+        <path d="M12 6.6l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" fill="#fff" stroke="none"/>
+      </svg>
+    </div>
+    <h1>Claude Computer</h1>
+    <p>Bereit für die nächste Aufgabe.</p>
+    <div class="clock" id="clock"></div>
+    <div class="date" id="date"></div>
+  </div>
+  <script>
+    function tick() {
+      const now = new Date();
+      document.getElementById("clock").textContent = now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+      document.getElementById("date").textContent = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    }
+    tick();
+    setInterval(tick, 5000);
+  </script>
+</body>
+</html>

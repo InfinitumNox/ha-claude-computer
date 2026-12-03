@@ -1,0 +1,28 @@
+configuration:
+  api_key:
+    name: Anthropic API key
+    description: Key from platform.claude.com (Settings → API Keys). It stays on your Home Assistant.
+  model:
+    name: Default model
+    description: Sonnet 5.5 is the best balance, Opus 5.5 for hard tasks, Haiku 5.5 is the cheapest.
+  effort:
+    name: Effort
+    description: How thoroughly Claude thinks. Higher is usually better, but slower and more expensive.
+  notify_service:
+    name: Notify service
+    description: Service for push notifications, for example mobile_app_my_phone. Leave empty to notify inside Home Assistant only.
+  screen_resolution:
+    name: Screen resolution
+    description: Resolution of the virtual desktop. 1280x800 is recommended.
+  max_steps:
+    name: Steps per task
+    description: After this many steps Claude asks whether to continue.
+  max_cost_usd:
+    name: Cost limit per task (USD)
+    description: After this amount Claude asks whether to continue.
+  allow_local_network:
+    name: Allow the local network in the browser
+    description: Lets the browser tool open addresses on your home network (for example 192.168.x.x). Off by default for safety.
+  show_thinking:
+    name: Show thinking
+    description: Shows summaries of Claude's reasoning in the chat.

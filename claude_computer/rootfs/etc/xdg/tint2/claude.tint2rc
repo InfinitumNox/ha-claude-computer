@@ -1,0 +1,133 @@
+# Claude Computer taskbar
+
+# Background 1: panel
+rounded = 0
+border_width = 0
+border_sides = T
+background_color = #14171d 100
+border_color = #2a2f3b 100
+background_color_hover = #14171d 100
+border_color_hover = #2a2f3b 100
+background_color_pressed = #14171d 100
+border_color_pressed = #2a2f3b 100
+
+# Background 2: task, launcher icon
+rounded = 7
+border_width = 0
+background_color = #ffffff 6
+border_color = #000000 0
+background_color_hover = #ffffff 14
+border_color_hover = #000000 0
+background_color_pressed = #ffffff 20
+border_color_pressed = #000000 0
+
+# Background 3: active task
+rounded = 7
+border_width = 1
+background_color = #d97757 28
+border_color = #d97757 70
+background_color_hover = #d97757 38
+border_color_hover = #d97757 80
+background_color_pressed = #d97757 45
+border_color_pressed = #d97757 80
+
+# Background 4: tooltip
+rounded = 6
+border_width = 1
+background_color = #1e222b 100
+border_color = #323846 100
+background_color_hover = #1e222b 100
+border_color_hover = #323846 100
+background_color_pressed = #1e222b 100
+border_color_pressed = #323846 100
+
+# Panel
+panel_items = LTC
+panel_size = 100% 40
+panel_margin = 0 0
+panel_padding = 8 4 8
+panel_background_id = 1
+wm_menu = 1
+panel_dock = 0
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+panel_shrink = 0
+autohide = 0
+strut_policy = follow_size
+panel_window_name = tint2
+disable_transparency = 1
+mouse_effects = 1
+font_shadow = 0
+
+# Taskbar
+taskbar_mode = single_desktop
+taskbar_hide_if_empty = 0
+taskbar_padding = 6 0 6
+taskbar_background_id = 0
+taskbar_active_background_id = 0
+taskbar_name = 0
+taskbar_hide_inactive_tasks = 0
+taskbar_hide_different_monitor = 0
+taskbar_always_show_all_desktop_tasks = 0
+taskbar_distribute_size = 0
+taskbar_sort_order = none
+task_align = left
+
+# Task
+task_text = 1
+task_icon = 1
+task_centered = 0
+urgent_nb_of_blink = 6
+task_maximum_size = 230 32
+task_padding = 8 3 8
+task_tooltip = 1
+task_thumbnail = 0
+task_font = DejaVu Sans 9
+task_font_color = #e9ebf0 85
+task_active_font_color = #ffffff 100
+task_iconified_font_color = #9aa2b1 100
+task_icon_asb = 100 0 0
+task_active_icon_asb = 100 0 0
+task_background_id = 2
+task_active_background_id = 3
+task_urgent_background_id = 3
+task_iconified_background_id = 2
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
+
+# Launcher
+launcher_padding = 4 4 6
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = 26
+launcher_icon_asb = 100 0 0
+launcher_icon_theme = Adwaita
+launcher_icon_theme_override = 0
+startup_notifications = 0
+launcher_tooltip = 1
+launcher_item_app = /usr/share/applications/chromium.desktop
+launcher_item_app = /usr/share/applications/lxterminal.desktop
+launcher_item_app = /usr/share/applications/pcmanfm.desktop
+launcher_item_app = /usr/share/applications/org.xfce.mousepad.desktop
+
+# Clock
+time1_format = %H:%M
+time2_format = %a, %d. %b
+time1_font = DejaVu Sans Bold 10
+time2_font = DejaVu Sans 8
+clock_font_color = #e9ebf0 100
+clock_padding = 10 2
+clock_background_id = 0
+clock_tooltip = %A, %d. %B %Y
+
+# Tooltip
+tooltip_show_timeout = 0.4
+tooltip_hide_timeout = 0.1
+tooltip_padding = 8 5
+tooltip_background_id = 4
+tooltip_font_color = #e9ebf0 100
+tooltip_font = DejaVu Sans 9

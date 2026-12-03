@@ -1,0 +1,51 @@
+name: Claude Computer
+version: "1.0.0"
+slug: claude_computer
+description: >-
+  Claude bedient einen eigenen Linux-Desktop mit Browser. Live-Ansicht in der
+  Seitenleiste, Rückfragen aufs Handy, Aufgaben aus Home Assistant.
+url: https://github.com/InfinitumNox/ha-claude-computer
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+tmpfs: true
+timeout: 30
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:robot-outline
+panel_title: Claude
+homeassistant_api: true
+hassio_api: true
+map:
+  - type: share
+    read_only: false
+backup_exclude:
+  - "home/.cache"
+  - "home/.browser-profile/Default/Cache"
+  - "home/.browser-profile/Default/Code Cache"
+  - "home/.browser-profile/Default/GPUCache"
+  - "home/.browser-profile/Default/Service Worker/CacheStorage"
+options:
+  api_key: ""
+  model: claude-sonnet-5-5
+  effort: medium
+  notify_service: ""
+  screen_resolution: 1280x800
+  max_steps: 80
+  max_cost_usd: 2
+  allow_local_network: false
+  show_thinking: true
+schema:
+  api_key: password
+  model: list(claude-sonnet-5-5|claude-opus-5-5|claude-haiku-5-5)
+  effort: list(low|medium|high|xhigh)
+  notify_service: str?
+  screen_resolution: list(1024x768|1280x720|1280x800|1366x768|1600x900)
+  max_steps: int(5,500)
+  max_cost_usd: float(0.1,100)
+  allow_local_network: bool
+  show_thinking: bool

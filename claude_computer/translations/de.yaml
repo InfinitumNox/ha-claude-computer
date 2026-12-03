@@ -1,0 +1,38 @@
+configuration:
+  api_key:
+    name: Anthropic-API-Schlüssel
+    description: >-
+      Schlüssel von platform.claude.com (Einstellungen → API Keys). Er bleibt
+      auf deinem Home Assistant gespeichert.
+  model:
+    name: Standardmodell
+    description: >-
+      Sonnet 5.5 ist der beste Kompromiss. Opus 5.5 für schwierige Aufgaben,
+      Haiku 5.5 ist am günstigsten. Im Chat kannst du pro Aufgabe wechseln.
+  effort:
+    name: Denkaufwand
+    description: >-
+      Wie gründlich Claude nachdenkt. Höher heißt meist bessere Ergebnisse,
+      aber langsamer und teurer. „medium“ ist ein guter Start.
+  notify_service:
+    name: Benachrichtigungsdienst
+    description: >-
+      Dienst für Push-Nachrichten, zum Beispiel mobile_app_mein_handy. Leer
+      lassen, dann erscheinen Nachrichten nur in Home Assistant.
+  screen_resolution:
+    name: Bildschirmauflösung
+    description: Auflösung des virtuellen Desktops. Empfohlen ist 1280x800.
+  max_steps:
+    name: Schritte je Aufgabe
+    description: Danach fragt Claude, ob es weitermachen soll.
+  max_cost_usd:
+    name: Kostenlimit je Aufgabe (US-Dollar)
+    description: Danach fragt Claude, ob es weitermachen soll.
+  allow_local_network:
+    name: Heimnetz im Browser erlauben
+    description: >-
+      Erlaubt dem Browser-Werkzeug, Adressen im Heimnetz zu öffnen (zum
+      Beispiel 192.168.x.x). Aus Sicherheitsgründen standardmäßig aus.
+  show_thinking:
+    name: Gedanken anzeigen
+    description: Zeigt Zusammenfassungen von Claudes Überlegungen im Chat.

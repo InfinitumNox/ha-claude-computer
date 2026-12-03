@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <base href="{{BASE}}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Claude Computer</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/style.css?v={{VERSION}}">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" id="brand-mark"></span>
+        <span class="brand-name">Claude Computer</span>
+      </div>
+      <div class="status" id="status" data-status="connecting">
+        <span class="status-dot"></span>
+        <span class="status-label" id="status-label">Verbinde …</span>
+      </div>
+      <div class="spacer"></div>
+      <div class="cost" id="cost" title="Kosten heute"></div>
+      <button class="btn ghost" id="btn-new" type="button" title="Neue Aufgabe beginnen"></button>
+      <button class="btn icon" id="btn-menu" type="button" title="Verlauf, Dateien und Info"></button>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button type="button" data-tab="chat" class="active">Chat<span class="badge" hidden></span></button>
+      <button type="button" data-tab="screen">Bildschirm<span class="badge" hidden></span></button>
+    </nav>
+
+    <main class="layout" id="layout" data-tab="chat">
+      <section class="pane pane-chat" id="pane-chat">
+        <div class="timeline" id="timeline" aria-live="polite"></div>
+        <button class="jump hidden" id="jump" type="button">Neueste Einträge</button>
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-note hidden" id="composer-note"></div>
+          <div class="attachments" id="attachments"></div>
+          <div class="composer-box">
+            <button class="btn icon subtle" id="btn-attach" type="button" title="Datei anhängen"></button>
+            <textarea id="input" rows="1" placeholder="Was soll Claude erledigen?" enterkeyhint="send"></textarea>
+            <button class="btn icon stop hidden" id="btn-stop" type="button" title="Stoppen"></button>
+            <button class="btn send" id="btn-send" type="submit" title="Senden"></button>
+          </div>
+          <div class="composer-meta">
+            <label class="model-pick" title="Modell für diese Aufgabe">
+              <select id="model"></select>
+            </label>
+            <span class="run-info" id="run-info"></span>
+          </div>
+          <input type="file" id="file-input" multiple hidden>
+        </form>
+      </section>
+
+      <section class="pane pane-screen" id="pane-screen">
+        <div class="screen-bar">
+          <div class="segmented" role="group" aria-label="Modus">
+            <button type="button" id="btn-watch" class="active"></button>
+            <button type="button" id="btn-control"></button>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn ghost small hidden" id="btn-type" type="button" title="Text in das aktive Feld tippen"></button>
+          <button class="btn icon subtle" id="btn-fullscreen" type="button" title="Vollbild"></button>
+        </div>
+        <div class="control-banner hidden" id="control-banner">Du steuerst. Claude wartet, bis du wieder auf „Zuschauen“ schaltest.</div>
+        <div class="screen-wrap" id="screen-wrap">
+          <div class="vnc" id="vnc"></div>
+          <div class="vnc-overlay" id="vnc-overlay"><div class="spinner"></div><span>Verbinde mit dem Bildschirm …</span></div>
+        </div>
+        <div class="screen-activity" id="screen-activity"></div>
+      </section>
+    </main>
+
+    <aside class="drawer" id="drawer" hidden>
+      <div class="drawer-panel">
+        <div class="drawer-head">
+          <div class="drawer-tabs" id="drawer-tabs">
+            <button type="button" data-view="history" class="active">Verlauf</button>
+            <button type="button" data-view="files">Dateien</button>
+            <button type="button" data-view="info">Info</button>
+          </div>
+          <button class="btn icon subtle" id="btn-drawer-close" type="button" title="Schließen"></button>
+        </div>
+        <div class="drawer-body" id="drawer-body"></div>
+      </div>
+    </aside>
+
+    <div class="sheet" id="type-sheet" hidden>
+      <form class="sheet-card" id="type-form">
+        <h3>Text eingeben</h3>
+        <p>Der Text wird in das Feld getippt, das auf dem Bildschirm gerade aktiv ist. Er wird nicht gespeichert und Claude sieht ihn nicht im Chat.</p>
+        <input type="password" id="type-text" placeholder="Text oder Passwort" autocomplete="off">
+        <label class="check"><input type="checkbox" id="type-show"> Text anzeigen</label>
+        <label class="check"><input type="checkbox" id="type-enter"> Danach Enter drücken</label>
+        <div class="sheet-actions">
+          <button class="btn ghost" type="button" id="type-cancel">Abbrechen</button>
+          <button class="btn primary" type="submit">Tippen</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="lightbox" id="lightbox" hidden><img alt="Bildschirmfoto"></div>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+  <script type="module" src="static/app.js?v={{VERSION}}"></script>
+</body>
+</html>

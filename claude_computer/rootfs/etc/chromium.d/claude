@@ -1,0 +1,3 @@
+# Claude Computer: every Chromium start uses the persistent profile and exposes the DevTools port
+# (bound to 127.0.0.1 inside the app container) for the browser toolset.
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --user-data-dir=/data/home/.browser-profile --remote-debugging-port=9222 --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --disable-session-crashed-bubble --hide-crash-restore-bubble --noerrdialogs --disable-features=Translate,MediaRouter,DialMediaRouteProvider --lang=de --renderer-process-limit=6"
