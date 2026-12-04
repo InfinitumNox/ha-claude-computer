@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- Speicherschutz: die neue Speicherwache bremst den Desktop, bevor Home Assistant oder der Pi am Speicher hängen bleiben. Sie friert Browser und Programme im Takt ein, statt etwas zu beenden, Tabs und laufende Arbeit bleiben erhalten
+- Neue Option `ram_limit_mb` (Standard 1800): RAM-Budget für Browser und Desktop-Programme
+- Ist der Desktop angehalten, wartet die App selbst, bevor sie Aktionen ausführt
+- Desktop-Programme laufen mit niedrigerer CPU-Priorität und werden bei echtem Speichermangel vom Kernel zuerst getroffen, nie Home Assistant
+- Chromium: höchstens drei Renderer-Prozesse
+- Eigener Autostart über `~/.config/claude-autostart.sh`
+
 ## 1.2.2
 
 - Backups enthalten keine hinterlegten Zugangsdaten mehr (`~/.config/kp`) und keine selbst installierten Programme (`~/.local/opt`, `~/.local/apt`), die Backups werden dadurch auch deutlich kleiner

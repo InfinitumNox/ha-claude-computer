@@ -26,3 +26,7 @@ configuration:
   show_thinking:
     name: Show thinking
     description: Shows summaries of Claude's reasoning in the chat.
+  ram_limit_mb:
+    name: Memory limit (MB)
+    description: >-
+      Memory the browser and desktop programs should stay under. Above it, or when the whole system runs low on memory, the memory guard slows the desktop down instead of closing anything: everything keeps running, just slower, and tabs and work are kept. 1800 suits a 4 GB Pi.

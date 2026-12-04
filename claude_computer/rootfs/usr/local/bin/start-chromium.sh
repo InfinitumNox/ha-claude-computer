@@ -8,4 +8,5 @@ if [ -f "$PROFILE/Default/Preferences" ]; then
   sed -i -e 's/"exit_type":"Crashed"/"exit_type":"Normal"/' -e 's/"exited_cleanly":false/"exited_cleanly":true/' \
     "$PROFILE/Default/Preferences" 2>/dev/null || true
 fi
-exec /usr/bin/chromium --start-maximized
+# Niedrigere CPU-Prioritaet: Home Assistant hat immer Vorrang
+exec nice -n 10 /usr/bin/chromium --start-maximized

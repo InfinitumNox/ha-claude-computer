@@ -37,3 +37,7 @@ configuration:
   show_thinking:
     name: Gedanken anzeigen
     description: Zeigt Zusammenfassungen von Claudes Überlegungen im Chat.
+  ram_limit_mb:
+    name: Arbeitsspeicher-Grenze (MB)
+    description: >-
+      Höchstens so viel Arbeitsspeicher sollen Browser und Desktop-Programme belegen. Darüber, oder wenn dem ganzen System der Speicher ausgeht, bremst die Speicherwache den Desktop, statt etwas zu beenden: alles läuft langsamer weiter, Tabs und Arbeit bleiben erhalten. Auf einem Pi mit 4 GB sind 1800 gut.

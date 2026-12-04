@@ -37,7 +37,7 @@ RUN python3 -m venv /opt/venv \
 RUN useradd --uid 1000 --user-group --home-dir /data/home --no-create-home --shell /bin/bash claude
 
 COPY rootfs /
-RUN chmod 755 /usr/local/bin/*.sh \
+RUN chmod 755 /usr/local/bin/*.sh /usr/local/bin/speicherwache \
  && /opt/venv/bin/python -m compileall -q /opt/claude
 
 LABEL io.hass.version="${BUILD_VERSION}" \

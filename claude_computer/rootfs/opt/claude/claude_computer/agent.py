@@ -84,6 +84,46 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
         return default
 
 
+SPEICHERWACHE_STATUS = "/share/claude_computer/speicherwache.json"
+
+
+def speicherwache_modus() -> str:
+    """Zustand der Speicherwache (normal, bremse, stopp); normal, wenn sie nichts Aktuelles meldet."""
+    try:
+        if time.time() - os.path.getmtime(SPEICHERWACHE_STATUS) > 60:
+            return "normal"
+        with open(SPEICHERWACHE_STATUS) as handle:
+            return str(json.load(handle).get("modus", "normal"))
+    except (OSError, ValueError, AttributeError):
+        return "normal"
+
+
+async def wait_for_memory(max_wait: float = 240.0) -> str:
+    """Wartet ohne Kosten, solange die Speicherwache den Desktop angehalten hat.
+
+    Gebremst laufen Aktionen weiter, nur langsamer. Angehalten wuerden sie in Zeitueberschreitungen
+    laufen, deshalb wartet die App hier selbst, statt Claude immer wieder nachfragen zu lassen.
+    """
+    start = time.monotonic()
+    modus = speicherwache_modus()
+    waited = False
+    while modus == "stopp" and time.monotonic() - start < max_wait:
+        waited = True
+        await asyncio.sleep(5)
+        modus = speicherwache_modus()
+    secs = int(time.monotonic() - start)
+    if modus == "stopp":
+        return (f"Hinweis: Speicher knapp, der Desktop ist seit über {secs} s angehalten (Speicherwache). "
+                "Nichts ist verloren. Die Aktion lief trotzdem, kann aber unvollständig sein. "
+                "Nicht neu anfangen, später dieselbe Aktion wiederholen.")
+    if modus == "bremse":
+        return ("Hinweis: Speicher knapp, der Desktop läuft gebremst (Speicherwache). Alles bleibt erhalten, "
+                "Aktionen dauern nur länger. Nicht neu anfangen.")
+    if waited:
+        return f"Hinweis: {secs} s gewartet, bis die Speicherwache den Desktop wieder freigegeben hat."
+    return ""
+
+
 class StopRun(Exception):
     """Ends a run early with a message for the user."""
 
@@ -826,6 +866,8 @@ class Agent:
         return ""
 
     async def _run_tools(self, content: list[Any]) -> list[dict[str, Any]]:
+        # Hat die Speicherwache den Desktop angehalten, wartet die App, statt Werkzeuge ins Leere laufen zu lassen
+        await wait_for_memory(max_wait=1800.0)
         results: list[dict[str, Any]] = []
         failed: set[str] = set()
         needs_capture: dict[str, tuple[int, dict[str, Any]]] = {}
@@ -1007,6 +1049,9 @@ class Agent:
             self.remote_view = None
             await self._set_status("running", "wird aus dem Chat gesteuert")
             try:
+                memory_note = await wait_for_memory(max_wait=100.0)
+                if memory_note:
+                    lines.append(memory_note)
                 for index, action in enumerate(actions, start=1):
                     prefix = f"{index}: " if len(actions) > 1 else ""
                     if not isinstance(action, dict):

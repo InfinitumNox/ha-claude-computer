@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Speicherwache: bremst den Claude Computer, bevor er Home Assistant oder den Pi lahmlegt.
+
+Laeuft als Benutzer claude ohne root im Claude-Computer-Add-on. Sie beendet nichts:
+sie friert die Desktop-Programme (Chromium, Filen, Thunderbird ...) voruebergehend ein
+(SIGSTOP) und laesst sie danach weiterlaufen (SIGCONT). Tabs, Formulare und laufende Arbeit
+bleiben erhalten. Eingefrorene Programme belegen keinen weiteren Speicher, der Kernel
+kann ihre Seiten in den Swap schieben, und Home Assistant hat Luft.
+
+/proc/meminfo und /proc/pressure/memory zeigen die Werte des ganzen Systems.
+
+Zustaende:
+  normal   alles laeuft. Immer: nice 10 (Home Assistant hat bei der CPU Vorrang) und
+           oom_score_adj 1000 (muss der Kernel selbst eingreifen, trifft es zuerst den Desktop).
+  bremse   wenig frei oder der Desktop ueber seinem RAM-Budget: die Programme laufen nur
+           noch einen Bruchteil der Zeit (z. B. 1 s laufen, 2 s Pause). Alles bleibt bedienbar,
+           nur langsam; ein Tab laesst sich so in Ruhe schliessen.
+  stopp    kritisch wenig frei: die Programme stehen, alle 10 s laufen sie kurz,
+           damit man noch etwas schliessen kann.
+Zurueck nach normal erst, wenn wieder genug frei ist (mit Abstand, damit es nicht flattert).
+"""
+import os, signal, sys, time, json, datetime
+
+MB = 1024 * 1024
+BREMSE_MB = int(os.environ.get("SW_BREMSE_MB", 700))     # MemAvailable darunter: bremsen
+STOPP_MB = int(os.environ.get("SW_STOPP_MB", 400))       # MemAvailable darunter: anhalten
+LOS_MB = int(os.environ.get("SW_LOS_MB", 1000))          # MemAvailable darueber: wieder normal
+RESERVE_MB = int(os.environ.get("SW_RESERVE_MB", 900))   # MemAvailable + SwapFree darunter: bremsen
+PSI_FULL = float(os.environ.get("SW_PSI_FULL", 25))      # full avg10 in %: System haengt am Speicher
+BUDGET_MB = int(os.environ.get("SW_BUDGET_MB", 1800))    # RAM-Budget des Desktops (Summe PSS)
+NICE = int(os.environ.get("SW_NICE", 10))
+# Takt (Sekunden laufen, Sekunden Pause)
+BREMSE_TAKT = (1.0, 2.0)
+STOPP_TAKT = (0.5, 10.0)
+RUHIG_S = 10  # so lange muss es wieder gut sein, bevor die Bremse geloest wird
+
+HOME = os.path.expanduser("~")
+LOG = os.path.join(HOME, ".local/state/speicherwache.log")
+STATUS = "/share/claude_computer/speicherwache.json"
+MEIN_UID = os.getuid()
+MEIN_PID = os.getpid()
+# Nie einfrieren: der Desktop selbst (Bild, Fenster, Taskleiste), Shells und Hilfsprogramme
+SCHUTZ = {"Xvfb", "x11vnc", "openbox", "tint2", "bash", "sh", "runuser", "speicherwache",
+          "python3", "chrome_crashpad", "supervisord", "xclip", "sleep", "xdotool", "xset"}
+
+
+def log(msg):
+    zeile = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 512 * 1024:
+            os.replace(LOG, LOG + ".1")
+        with open(LOG, "a") as f:
+            f.write(zeile + "\n")
+    except OSError:
+        pass
+
+
+def meminfo():
+    werte = {}
+    with open("/proc/meminfo") as f:
+        for z in f:
+            k, v = z.split(":", 1)
+            werte[k] = int(v.split()[0]) * 1024
+    return werte
+
+
+def psi_full():
+    try:
+        with open("/proc/pressure/memory") as f:
+            for z in f:
+                if z.startswith("full"):
+                    return float(z.split("avg10=")[1].split()[0])
+    except (OSError, IndexError, ValueError):
+        pass
+    return 0.0
+
+
+def prozesse(mit_speicher=True):
+    """Eigene Desktop-Programme (ohne Schutzliste): (pid, pss, name)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == MEIN_PID:
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != MEIN_UID:
+                continue
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            if name in SCHUTZ:
+                continue
+            pss = 0
+            if mit_speicher:
+                try:  # PSS: geteilter Speicher wird anteilig gezaehlt
+                    with open(f"/proc/{pid}/smaps_rollup") as f:
+                        for z in f:
+                            if z.startswith("Pss:"):
+                                pss = int(z.split()[1]) * 1024
+                                break
+                except OSError:
+                    with open(f"/proc/{pid}/status") as f:
+                        for z in f:
+                            if z.startswith("VmRSS:"):
+                                pss = int(z.split()[1]) * 1024
+                                break
+            yield int(pid), pss, name
+        except (OSError, ValueError):
+            continue
+
+
+def markieren(liste):
+    for pid, _, _ in liste:
+        try:
+            if os.getpriority(os.PRIO_PROCESS, pid) < NICE:
+                os.setpriority(os.PRIO_PROCESS, pid, NICE)
+        except OSError:
+            pass
+        try:
+            with open(f"/proc/{pid}/oom_score_adj", "r+") as f:
+                if f.read().strip() != "1000":
+                    f.seek(0)
+                    f.write("1000")
+        except OSError:
+            pass
+
+
+def signal_an_alle(sig):
+    for pid, _, _ in prozesse(mit_speicher=False):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def weiter():
+    signal_an_alle(signal.SIGCONT)
+
+
+def anhalten():
+    signal_an_alle(signal.SIGSTOP)
+
+
+def status_schreiben(d):
+    try:
+        tmp = STATUS + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, STATUS)
+    except OSError:
+        pass
+
+
+def beenden_sauber(*_):
+    # Nie etwas eingefroren zuruecklassen
+    weiter()
+    log("beendet, alle Programme laufen wieder")
+    sys.exit(0)
+
+
+def lage():
+    m = meminfo()
+    frei = m.get("MemAvailable", 0) // MB
+    swap_frei = m.get("SwapFree", 0) // MB
+    swap_gesamt = m.get("SwapTotal", 0) // MB
+    psi = psi_full()
+    liste = list(prozesse())
+    markieren(liste)
+    vm = sum(p[1] for p in liste) // MB
+    if frei < STOPP_MB or (frei < BREMSE_MB and psi >= PSI_FULL):
+        soll = "stopp"
+    elif (frei < BREMSE_MB or vm > BUDGET_MB or psi >= PSI_FULL
+          or (swap_gesamt and frei + swap_frei < RESERVE_MB)):
+        soll = "bremse"
+    else:
+        soll = "normal"
+    gut = frei >= LOS_MB and vm <= BUDGET_MB * 0.9 and psi < PSI_FULL / 2 and \
+        (not swap_gesamt or frei + swap_frei >= RESERVE_MB + 200)
+    return soll, gut, {"frei_mb": frei, "swap_frei_mb": swap_frei, "psi_full": psi, "vm_mb": vm,
+                       "budget_mb": BUDGET_MB}
+
+
+def main():
+    signal.signal(signal.SIGTERM, beenden_sauber)
+    signal.signal(signal.SIGINT, beenden_sauber)
+    weiter()  # falls eine fruehere Wache etwas eingefroren hinterlassen hat
+    log(f"gestartet: bremsen < {BREMSE_MB} MB frei oder Desktop > {BUDGET_MB} MB, "
+        f"anhalten < {STOPP_MB} MB frei, normal ab {LOS_MB} MB; nice {NICE}; beendet nie etwas")
+    modus = "normal"
+    gut_seit = None
+    bremsen = 0
+    zaehler = 0
+    while True:
+        try:
+            soll, gut, werte = lage()
+            jetzt = time.time()
+            rang = {"normal": 0, "bremse": 1, "stopp": 2}
+            if rang[soll] > rang[modus]:
+                if modus == "normal":
+                    bremsen += 1
+                log(f"{modus} -> {soll}: {werte}")
+                modus = soll
+                gut_seit = None
+            elif modus != "normal":
+                if gut:
+                    gut_seit = gut_seit or jetzt
+                    if jetzt - gut_seit >= RUHIG_S:
+                        log(f"{modus} -> normal: {werte}")
+                        modus = "normal"
+                        weiter()
+                elif soll == "bremse" and modus == "stopp":
+                    log(f"stopp -> bremse: {werte}")
+                    modus = "bremse"
+                    gut_seit = None
+                else:
+                    gut_seit = None
+
+            zaehler += 1
+            if modus != "normal" or zaehler % 15 == 0:
+                status_schreiben(dict(werte, zeit=datetime.datetime.now().isoformat(timespec="seconds"),
+                                      modus=modus, bremsungen=bremsen))
+
+            if modus == "normal":
+                time.sleep(2)
+            else:
+                lauf, pause = BREMSE_TAKT if modus == "bremse" else STOPP_TAKT
+                weiter()
+                time.sleep(lauf)
+                anhalten()
+                time.sleep(pause)
+        except SystemExit:
+            raise
+        except Exception as e:  # Wache darf nie sterben und nie etwas eingefroren lassen
+            log(f"Fehler: {e!r}")
+            weiter()
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

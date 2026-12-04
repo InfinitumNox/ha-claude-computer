@@ -51,5 +51,15 @@ rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 
-log "Desktop ${SCREEN_WIDTH}x${SCREEN_HEIGHT}, starting services"
+# Speicherschutz: RAM-Budget fuer den Desktop (Chromium, Programme) aus der Option ram_limit_mb.
+# Die Speicherwache bremst den Desktop (einfrieren im Takt), wenn er das Budget ueberschreitet
+# oder dem ganzen System der Speicher ausgeht. Sie beendet nie etwas.
+# Eine harte cgroup-Grenze ist nicht moeglich: Home Assistant haengt /sys/fs/cgroup schreibgeschuetzt ein.
+RAM_LIMIT="$(option ram_limit_mb 1800)"
+case "$RAM_LIMIT" in ''|*[!0-9]*) RAM_LIMIT=1800 ;; esac
+export SW_BUDGET_MB="$RAM_LIMIT"
+# Der Kernel soll bei echtem Speichermangel zuerst diesen Container treffen, nie Home Assistant
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true
+
+log "Desktop ${SCREEN_WIDTH}x${SCREEN_HEIGHT}, RAM-Budget ${RAM_LIMIT} MB, starting services"
 exec /usr/bin/supervisord -n -c /etc/supervisor/claude.conf
