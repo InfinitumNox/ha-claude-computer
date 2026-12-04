@@ -51,5 +51,26 @@ rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 
-log "Desktop ${SCREEN_WIDTH}x${SCREEN_HEIGHT}, starting services"
+# Speicherschutz: Budget fuer den Desktop (Chromium, Programme) aus der Option ram_limit_mb.
+# Die Speicherwache beendet ab 80 % davon den groessten Tab, ab 100 % das groesste Programm,
+# und greift ausserdem ein, sobald dem ganzen System der Speicher ausgeht.
+RAM_LIMIT="$(option ram_limit_mb 1800)"
+case "$RAM_LIMIT" in ''|*[!0-9]*) RAM_LIMIT=1800 ;; esac
+export SW_VM_STUFE2_MB="$RAM_LIMIT"
+export SW_VM_STUFE1_MB="$(( RAM_LIMIT * 8 / 10 ))"
+# Harte Grenze fuer den ganzen Container, wo der Kernel sie zulaesst (cgroup v2 beschreibbar).
+# Unter Home Assistant OS ist /sys/fs/cgroup meist schreibgeschuetzt, dann bleibt es bei der Wache.
+CG_MAX=$(( RAM_LIMIT + 700 ))
+if [ -w /sys/fs/cgroup/memory.max ]; then
+  echo "$(( CG_MAX * 1024 * 1024 ))" > /sys/fs/cgroup/memory.max 2>/dev/null \
+    && echo "$(( (CG_MAX - 200) * 1024 * 1024 ))" > /sys/fs/cgroup/memory.high 2>/dev/null \
+    && log "cgroup memory limit ${CG_MAX} MB" || true
+fi
+if [ -w /sys/fs/cgroup/cpu.max ]; then
+  echo "200000 100000" > /sys/fs/cgroup/cpu.max 2>/dev/null && log "cgroup cpu limit 2 cores" || true
+fi
+# Der Kernel soll bei Speichermangel zuerst diesen Container treffen, nie Home Assistant
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true
+
+log "Desktop ${SCREEN_WIDTH}x${SCREEN_HEIGHT}, RAM-Budget ${RAM_LIMIT} MB, starting services"
 exec /usr/bin/supervisord -n -c /etc/supervisor/claude.conf

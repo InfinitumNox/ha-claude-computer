@@ -37,3 +37,7 @@ configuration:
   show_thinking:
     name: Gedanken anzeigen
     description: Zeigt Zusammenfassungen von Claudes Überlegungen im Chat.
+  ram_limit_mb:
+    name: Arbeitsspeicher-Grenze (MB)
+    description: >-
+      Höchstens so viel Arbeitsspeicher dürfen Browser und Desktop-Programme belegen. Ab 80 % schließt die Speicherwache den größten Tab, ab 100 % das größte Programm. Sie greift außerdem ein, sobald dem ganzen System der Speicher ausgeht, damit Home Assistant nie hängt. Auf einem Pi mit 4 GB sind 1800 gut.

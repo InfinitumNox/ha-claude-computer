@@ -20,5 +20,7 @@
   "PromotionsEnabled": false,
   "HideWebStoreIcon": true,
   "EnableMediaRouter": false,
-  "ApplicationLocaleValue": "de"
+  "ApplicationLocaleValue": "de",
+  "HighEfficiencyModeEnabled": true,
+  "MemorySaverModeSavings": 2
 }

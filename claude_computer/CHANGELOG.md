@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Speicherschutz: die neue Speicherwache beendet bei Speichermangel zuerst den größten Browser-Tab und im Notfall das größte Desktop-Programm, bevor Home Assistant oder der Pi hängen bleiben
+- Neue Option `ram_limit_mb` (Standard 1800): Arbeitsspeicher-Grenze für Browser und Desktop-Programme
+- Desktop-Programme laufen mit niedrigerer CPU-Priorität und werden bei Speichermangel vom Kernel zuerst beendet, nie Home Assistant
+- Chromium: Speichersparmodus an, höchstens drei Renderer-Prozesse
+- Eigener Autostart über `~/.config/claude-autostart.sh`
+
 ## 1.2.2
 
 - Backups enthalten keine hinterlegten Zugangsdaten mehr (`~/.config/kp`) und keine selbst installierten Programme (`~/.local/opt`, `~/.local/apt`), die Backups werden dadurch auch deutlich kleiner

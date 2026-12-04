@@ -63,6 +63,7 @@ Der Sensor `sensor.claude_computer` zeigt den Zustand (`bereit`, `arbeitet`, `wa
 | `max_cost_usd` | Kosten je Aufgabe in US-Dollar, danach fragt Claude nach |
 | `allow_local_network` | Erlaubt dem Browser-Werkzeug Adressen im Heimnetz |
 | `show_thinking` | Zeigt Zusammenfassungen von Claudes Überlegungen |
+| `ram_limit_mb` | Arbeitsspeicher-Grenze für Browser und Desktop-Programme in MB (Standard 1800) |
 
 ## Kosten
 
@@ -74,6 +75,20 @@ Die App nutzt die Claude-API und wird nach Verbrauch abgerechnet, nicht über ei
 - Die Oberfläche ist nur über Home Assistant erreichbar (Ingress), es werden keine Ports geöffnet.
 - Webseiten können versuchen, Claude mit versteckten Anweisungen zu beeinflussen. Claude ist angewiesen, solche Inhalte zu ignorieren und vor folgenreichen Schritten zu fragen. Melde dich trotzdem nur bei Diensten an, bei denen du Claude vertraust, und am besten nicht bei Bank oder Haupt-E-Mail-Konto.
 - Das Heimnetz ist für das Browser-Werkzeug standardmäßig gesperrt.
+
+## Speicherschutz
+
+Damit der Desktop Home Assistant und den Pi nie lahmlegt, läuft im Hintergrund die Speicherwache:
+
+- Browser und Desktop-Programme laufen mit niedrigerer CPU-Priorität, Home Assistant hat immer Vorrang.
+- Wird es eng (weniger als 700 MB frei im ganzen System, der Swap fast voll oder der Desktop über 80 % von `ram_limit_mb`), beendet sie den größten Browser-Tab. Er lässt sich danach neu laden.
+- Wird es kritisch (weniger als 400 MB frei oder über `ram_limit_mb`), beendet sie das größte Desktop-Programm, meist den Browser. Er startet automatisch neu.
+- Muss der Kernel selbst eingreifen, trifft es zuerst die Desktop-Programme, nie Home Assistant.
+- Chromium nutzt den Speichersparmodus und höchstens drei Renderer-Prozesse.
+
+Eingriffe stehen in `~/.local/state/speicherwache.log`, der aktuelle Stand in `/share/claude_computer/speicherwache.json`.
+
+Eigene Programme, die beim Start der App mitstarten sollen (zum Beispiel ein Sync-Programm), trägst du in das ausführbare Skript `~/.config/claude-autostart.sh` ein.
 
 ## Grenzen
 

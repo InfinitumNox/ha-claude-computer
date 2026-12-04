@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Speicherwache: schuetzt den ganzen Pi (Home Assistant, Add-ons, VM) vor vollem Arbeitsspeicher.
+
+Laeuft als Benutzer claude ohne root im Claude-Computer-Add-on.
+/proc/meminfo und /proc/pressure/memory zeigen die Werte des ganzen Systems.
+
+Stufen:
+  0  immer: eigene schwere Programme (Chromium, Filen, Thunderbird ...) bekommen
+     oom_score_adj 1000, damit der Kernel im Notfall zuerst sie beendet, nie Home Assistant.
+  1  wenig frei: groessten Browser-Tab (Renderer) beenden. Chromium bleibt offen,
+     der Tab zeigt "Oh nein" und laesst sich neu laden.
+  2  kritisch: groesstes Desktop-Programm komplett beenden (meist Chromium;
+     supervisord startet den Browser automatisch neu).
+"""
+import os, signal, time, json, datetime
+
+MB = 1024 * 1024
+STUFE1_MB = int(os.environ.get("SW_STUFE1_MB", 700))   # MemAvailable darunter: Tab beenden
+STUFE2_MB = int(os.environ.get("SW_STUFE2_MB", 400))   # MemAvailable darunter: Programm beenden
+SWAP_MIN_MB = int(os.environ.get("SW_SWAP_MIN_MB", 250))  # SwapFree darunter zaehlt wie Stufe 1
+PSI_FULL = float(os.environ.get("SW_PSI_FULL", 25))      # full avg10 in %: System haengt am Speicher
+# Budget fuer den Claude Computer selbst (Summe PSS aller Desktop-Prozesse)
+VM_STUFE1_MB = int(os.environ.get("SW_VM_STUFE1_MB", 1500))  # darueber: Tab beenden
+VM_STUFE2_MB = int(os.environ.get("SW_VM_STUFE2_MB", 1900))  # darueber: Programm beenden
+NICE = int(os.environ.get("SW_NICE", 10))  # CPU-Drosselung: Home Assistant hat immer Vorrang
+INTERVALL = 2
+PAUSE = 8  # Sekunden nach einem Eingriff, damit der Speicher freigegeben wird
+
+HOME = os.path.expanduser("~")
+LOG = os.path.join(HOME, ".local/state/speicherwache.log")
+STATUS = "/share/claude_computer/speicherwache.json"
+MEIN_UID = os.getuid()
+# Nie beenden: der Desktop selbst und diese Wache
+SCHUTZ = {"Xvfb", "x11vnc", "openbox", "tint2", "bash", "sh", "runuser", "speicherwache",
+          "python3", "chrome_crashpad", "supervisord", "xclip", "sleep"}
+
+
+def log(msg):
+    zeile = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 512 * 1024:
+            os.replace(LOG, LOG + ".1")
+        with open(LOG, "a") as f:
+            f.write(zeile + "\n")
+    except OSError:
+        pass
+
+
+def meminfo():
+    werte = {}
+    with open("/proc/meminfo") as f:
+        for z in f:
+            k, v = z.split(":", 1)
+            werte[k] = int(v.split()[0]) * 1024
+    return werte
+
+
+def psi_full():
+    try:
+        with open("/proc/pressure/memory") as f:
+            for z in f:
+                if z.startswith("full"):
+                    return float(z.split("avg10=")[1].split()[0])
+    except (OSError, IndexError, ValueError):
+        pass
+    return 0.0
+
+
+def prozesse():
+    """Eigene Prozesse: (pid, rss, name, cmdline)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            st = os.stat(f"/proc/{pid}")
+            if st.st_uid != MEIN_UID:
+                continue
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode(errors="replace")
+            rss = 0
+            try:  # PSS: geteilter Speicher wird anteilig gezaehlt
+                with open(f"/proc/{pid}/smaps_rollup") as f:
+                    for z in f:
+                        if z.startswith("Pss:"):
+                            rss = int(z.split()[1]) * 1024
+                            break
+            except OSError:
+                with open(f"/proc/{pid}/status") as f:
+                    for z in f:
+                        if z.startswith("VmRSS:"):
+                            rss = int(z.split()[1]) * 1024
+                            break
+            yield int(pid), rss, name, cmd
+        except (OSError, ValueError):
+            continue
+
+
+def oom_markieren(liste):
+    for pid, rss, name, cmd in liste:
+        if name in SCHUTZ or pid == os.getpid():
+            continue
+        try:
+            if os.getpriority(os.PRIO_PROCESS, pid) < NICE:
+                os.setpriority(os.PRIO_PROCESS, pid, NICE)
+        except OSError:
+            pass
+        try:
+            with open(f"/proc/{pid}/oom_score_adj", "r+") as f:
+                if f.read().strip() != "1000":
+                    f.seek(0)
+                    f.write("1000")
+        except OSError:
+            pass
+
+
+def programm_von(pid, eltern):
+    """Oberster eigener Vorfahr, der kein Schutz-Prozess ist (= das Programm)."""
+    while True:
+        pp = eltern.get(pid)
+        if pp is None or pp not in eltern or pp in SCHUTZ_PIDS:
+            return pid
+        pid = pp
+
+
+SCHUTZ_PIDS = set()
+
+
+def beenden(pid, wie, info):
+    try:
+        os.kill(pid, signal.SIGKILL)
+        log(f"{wie}: {info}")
+        return True
+    except OSError as e:
+        log(f"{wie} fehlgeschlagen ({info}): {e}")
+        return False
+
+
+def status_schreiben(d):
+    try:
+        tmp = STATUS + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, STATUS)
+    except OSError:
+        pass
+
+
+def main():
+    log(f"gestartet (System: Stufe 1 < {STUFE1_MB} MB frei, Stufe 2 < {STUFE2_MB} MB frei; "
+        f"VM-Budget {VM_STUFE1_MB}/{VM_STUFE2_MB} MB; nice {NICE})")
+    letzter_eingriff = 0.0
+    eingriffe = 0
+    zaehler = 0
+    while True:
+        try:
+            m = meminfo()
+            frei = m.get("MemAvailable", 0) // MB
+            swap_frei = m.get("SwapFree", 0) // MB
+            swap_gesamt = m.get("SwapTotal", 0) // MB
+            psi = psi_full()
+            liste = list(prozesse())
+            oom_markieren(liste)
+            vm = sum(p[1] for p in liste) // MB
+
+            stufe = 0
+            if frei < STUFE2_MB or (frei < STUFE1_MB and psi >= PSI_FULL) or vm > VM_STUFE2_MB:
+                stufe = 2
+            elif (frei < STUFE1_MB or (swap_gesamt and swap_frei < SWAP_MIN_MB) or psi >= PSI_FULL
+                  or vm > VM_STUFE1_MB):
+                stufe = 1
+
+            jetzt = time.time()
+            if stufe and jetzt - letzter_eingriff > PAUSE:
+                renderer = [p for p in liste if p[2] == "chromium" and "--type=renderer" in p[3]
+                            and "--extension-process" not in p[3] and "--top-chrome-webui" not in p[3]]
+                if stufe == 1 and renderer:
+                    pid, rss, _, _ = max(renderer, key=lambda p: p[1])
+                    if beenden(pid, "Stufe 1 Tab beendet",
+                               f"Renderer {pid} {rss // MB} MB, frei {frei} MB, VM {vm} MB, Swap frei {swap_frei} MB, PSI {psi}"):
+                        eingriffe += 1
+                else:
+                    # Speicher je Programm summieren (Chromium mit allen Kindprozessen = ein Programm)
+                    eltern = {}
+                    for pid, _, name, _ in liste:
+                        try:
+                            with open(f"/proc/{pid}/stat") as f:
+                                eltern[pid] = int(f.read().rsplit(")", 1)[1].split()[1])
+                        except (OSError, ValueError, IndexError):
+                            pass
+                    SCHUTZ_PIDS.clear()
+                    SCHUTZ_PIDS.update(p[0] for p in liste if p[2] in SCHUTZ)
+                    summe, namen = {}, {}
+                    for pid, rss, name, cmd in liste:
+                        if name in SCHUTZ or pid == os.getpid():
+                            continue
+                        wurzel = programm_von(pid, eltern)
+                        summe[wurzel] = summe.get(wurzel, 0) + rss
+                        namen.setdefault(wurzel, name)
+                    if summe:
+                        wurzel = max(summe, key=summe.get)
+                        if beenden(wurzel, f"Stufe {stufe} Programm beendet",
+                                   f"{namen[wurzel]} ({wurzel}) {summe[wurzel] // MB} MB, frei {frei} MB, VM {vm} MB, Swap frei {swap_frei} MB, PSI {psi}"):
+                            eingriffe += 1
+                letzter_eingriff = jetzt
+
+            zaehler += 1
+            if stufe or zaehler % 15 == 0:
+                status_schreiben({"zeit": datetime.datetime.now().isoformat(timespec="seconds"),
+                                  "frei_mb": frei, "swap_frei_mb": swap_frei, "psi_full": psi,
+                                  "vm_mb": vm, "stufe": stufe, "eingriffe": eingriffe})
+        except Exception as e:  # Wache darf nie sterben
+            log(f"Fehler: {e!r}")
+        time.sleep(INTERVALL)
+
+
+if __name__ == "__main__":
+    main()
