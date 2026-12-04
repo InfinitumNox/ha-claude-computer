@@ -17,7 +17,7 @@ import os, signal, time, json, datetime
 MB = 1024 * 1024
 STUFE1_MB = int(os.environ.get("SW_STUFE1_MB", 700))   # MemAvailable darunter: Tab beenden
 STUFE2_MB = int(os.environ.get("SW_STUFE2_MB", 400))   # MemAvailable darunter: Programm beenden
-SWAP_MIN_MB = int(os.environ.get("SW_SWAP_MIN_MB", 250))  # SwapFree darunter zaehlt wie Stufe 1
+RESERVE_MB = int(os.environ.get("SW_RESERVE_MB", 1000))  # MemAvailable + SwapFree darunter: Stufe 1
 PSI_FULL = float(os.environ.get("SW_PSI_FULL", 25))      # full avg10 in %: System haengt am Speicher
 # Budget fuer den Claude Computer selbst (Summe PSS aller Desktop-Prozesse)
 VM_STUFE1_MB = int(os.environ.get("SW_VM_STUFE1_MB", 1500))  # darueber: Tab beenden
@@ -168,7 +168,7 @@ def main():
             stufe = 0
             if frei < STUFE2_MB or (frei < STUFE1_MB and psi >= PSI_FULL) or vm > VM_STUFE2_MB:
                 stufe = 2
-            elif (frei < STUFE1_MB or (swap_gesamt and swap_frei < SWAP_MIN_MB) or psi >= PSI_FULL
+            elif (frei < STUFE1_MB or (swap_gesamt and frei + swap_frei < RESERVE_MB) or psi >= PSI_FULL
                   or vm > VM_STUFE1_MB):
                 stufe = 1
 

@@ -81,7 +81,7 @@ Die App nutzt die Claude-API und wird nach Verbrauch abgerechnet, nicht über ei
 Damit der Desktop Home Assistant und den Pi nie lahmlegt, läuft im Hintergrund die Speicherwache:
 
 - Browser und Desktop-Programme laufen mit niedrigerer CPU-Priorität, Home Assistant hat immer Vorrang.
-- Wird es eng (weniger als 700 MB frei im ganzen System, der Swap fast voll oder der Desktop über 80 % von `ram_limit_mb`), beendet sie den größten Browser-Tab. Er lässt sich danach neu laden.
+- Wird es eng (weniger als 700 MB frei im ganzen System, zusammen mit dem Swap weniger als 1 GB Reserve oder der Desktop über 80 % von `ram_limit_mb`), beendet sie den größten Browser-Tab. Er lässt sich danach neu laden.
 - Wird es kritisch (weniger als 400 MB frei oder über `ram_limit_mb`), beendet sie das größte Desktop-Programm, meist den Browser. Er startet automatisch neu.
 - Muss der Kernel selbst eingreifen, trifft es zuerst die Desktop-Programme, nie Home Assistant.
 - Chromium nutzt den Speichersparmodus und höchstens drei Renderer-Prozesse.
