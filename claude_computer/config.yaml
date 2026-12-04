@@ -1,5 +1,5 @@
 name: Claude Computer
-version: "1.2.1"
+version: "1.2.2"
 slug: claude_computer
 description: >-
   Claude bedient einen eigenen Linux-Desktop mit Browser. Live-Ansicht in der
@@ -29,6 +29,11 @@ backup_exclude:
   - "home/.browser-profile/Default/Code Cache"
   - "home/.browser-profile/Default/GPUCache"
   - "home/.browser-profile/Default/Service Worker/CacheStorage"
+  # Selbst installierte Programme lassen sich neu herunterladen
+  - "home/.local/opt"
+  - "home/.local/apt"
+  # Hinterlegte Zugangsdaten (z. B. KeePass-Master-Passwort) nie in Backups
+  - "home/.config/kp"
 options:
   api_key: ""
   model: claude-sonnet-5-5

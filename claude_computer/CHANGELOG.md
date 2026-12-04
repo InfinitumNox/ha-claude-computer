@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Backups enthalten keine hinterlegten Zugangsdaten mehr (`~/.config/kp`) und keine selbst installierten Programme (`~/.local/opt`, `~/.local/apt`), die Backups werden dadurch auch deutlich kleiner
+
 ## 1.2.1
 
 - `page click`, `find` und `elements` bevorzugen wirklich sichtbare Elemente: verdeckte Kopien aus geschlossenen Menüs werden markiert oder ausgelassen
