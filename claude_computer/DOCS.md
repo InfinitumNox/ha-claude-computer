@@ -78,15 +78,15 @@ Die App nutzt die Claude-API und wird nach Verbrauch abgerechnet, nicht über ei
 
 ## Speicherschutz
 
-Damit der Desktop Home Assistant und den Pi nie lahmlegt, läuft im Hintergrund die Speicherwache:
+Damit der Desktop Home Assistant und den Pi nie lahmlegt, läuft im Hintergrund die Speicherwache. Sie beendet nie ein Programm und schließt keinen Tab, sondern bremst nur:
 
-- Browser und Desktop-Programme laufen mit niedrigerer CPU-Priorität, Home Assistant hat immer Vorrang.
-- Wird es eng (weniger als 700 MB frei im ganzen System, zusammen mit dem Swap weniger als 1 GB Reserve oder der Desktop über 80 % von `ram_limit_mb`), beendet sie den größten Browser-Tab. Er lässt sich danach neu laden.
-- Wird es kritisch (weniger als 400 MB frei oder über `ram_limit_mb`), beendet sie das größte Desktop-Programm, meist den Browser. Er startet automatisch neu.
-- Muss der Kernel selbst eingreifen, trifft es zuerst die Desktop-Programme, nie Home Assistant.
-- Chromium nutzt den Speichersparmodus und höchstens drei Renderer-Prozesse.
+- Browser und Desktop-Programme laufen immer mit niedrigerer CPU-Priorität, Home Assistant hat Vorrang.
+- **Bremse:** Belegt der Desktop mehr als `ram_limit_mb` oder sind im ganzen System weniger als 700 MB frei, friert die Wache die Desktop-Programme im Takt ein (1 s laufen, 2 s Pause). Alles bleibt bedienbar, nur langsam, und der Speicher wächst kaum noch.
+- **Stopp:** Bei weniger als 400 MB frei stehen die Programme, alle 10 s laufen sie kurz an. Die App wartet in dieser Zeit selbst, bevor sie Aktionen ausführt, statt Claude immer wieder nachfragen zu lassen.
+- Ab 1 GB frei (und unter dem Budget) läuft nach 10 s alles wieder normal. Nichts geht verloren, eine Aufgabe dauert nur länger.
+- Erst wenn der Kernel trotz allem keinen Speicher mehr findet, trifft es zuerst die Desktop-Programme und nie Home Assistant.
 
-Eingriffe stehen in `~/.local/state/speicherwache.log`, der aktuelle Stand in `/share/claude_computer/speicherwache.json`.
+Eine harte Speichergrenze für den Container lässt Home Assistant nicht zu, die Wache übernimmt diese Aufgabe. Ihre Eingriffe stehen in `~/.local/state/speicherwache.log`, der aktuelle Stand in `/share/claude_computer/speicherwache.json`.
 
 Eigene Programme, die beim Start der App mitstarten sollen (zum Beispiel ein Sync-Programm), trägst du in das ausführbare Skript `~/.config/claude-autostart.sh` ein.
 

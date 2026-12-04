@@ -29,4 +29,4 @@ configuration:
   ram_limit_mb:
     name: Memory limit (MB)
     description: >-
-      Maximum memory the browser and desktop programs may use. At 80 % the memory guard closes the largest tab, at 100 % the largest program. It also steps in whenever the whole system runs low on memory, so Home Assistant never stalls. 1800 suits a 4 GB Pi.
+      Memory the browser and desktop programs should stay under. Above it, or when the whole system runs low on memory, the memory guard slows the desktop down instead of closing anything: everything keeps running, just slower, and tabs and work are kept. 1800 suits a 4 GB Pi.

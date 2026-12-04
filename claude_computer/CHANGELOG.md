@@ -2,10 +2,11 @@
 
 ## 1.3.0
 
-- Speicherschutz: die neue Speicherwache beendet bei Speichermangel zuerst den größten Browser-Tab und im Notfall das größte Desktop-Programm, bevor Home Assistant oder der Pi hängen bleiben
-- Neue Option `ram_limit_mb` (Standard 1800): Arbeitsspeicher-Grenze für Browser und Desktop-Programme
-- Desktop-Programme laufen mit niedrigerer CPU-Priorität und werden bei Speichermangel vom Kernel zuerst beendet, nie Home Assistant
-- Chromium: Speichersparmodus an, höchstens drei Renderer-Prozesse
+- Speicherschutz: die neue Speicherwache bremst den Desktop, bevor Home Assistant oder der Pi am Speicher hängen bleiben. Sie friert Browser und Programme im Takt ein, statt etwas zu beenden, Tabs und laufende Arbeit bleiben erhalten
+- Neue Option `ram_limit_mb` (Standard 1800): RAM-Budget für Browser und Desktop-Programme
+- Ist der Desktop angehalten, wartet die App selbst, bevor sie Aktionen ausführt
+- Desktop-Programme laufen mit niedrigerer CPU-Priorität und werden bei echtem Speichermangel vom Kernel zuerst getroffen, nie Home Assistant
+- Chromium: höchstens drei Renderer-Prozesse
 - Eigener Autostart über `~/.config/claude-autostart.sh`
 
 ## 1.2.2
