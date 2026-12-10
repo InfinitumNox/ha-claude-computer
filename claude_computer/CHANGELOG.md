@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+- Pi-Sperre: Aufrufe von `/api/remote` nennen mit `"owner"` ihre Aufgabe. Steuert gerade eine andere Aufgabe, kommt sofort „Belegt“ zurück und nichts wird ausgeführt, statt sich hinten anzustellen. `{"owner": …, "release": true}` gibt den Pi frei, nach 15 Minuten ohne Aktion fällt die Sperre von selbst, `"force": true` übernimmt. Stand in `/share/claude_computer/belegt.json`
+- Neue Aktion `page tabs`: alle Tabs mit Titel, Adresse und JS-Speicher, damit schwere Tabs auffallen
+- Downloads: Chromium speichert selbst direkt in `/data/home/Downloads`. Vorher scheiterten Downloads, weil Playwright sie in einen Ordner lenkte, den der Desktop-Benutzer nicht beschreiben darf
+- Neuer Sensor `sensor.claude_computer_speicher` (normal, bremse, stopp) mit freiem Speicher und wer den Pi gerade nutzt. Ist der Desktop über 30 Minuten angehalten oder über 2 Stunden gebremst, kommt eine Benachrichtigung
+- Backups enthalten auch den Login der Filen-CLI nicht (`~/.config/filen-cli`, `~/.config/filen-dav`)
+
 ## 1.3.0
 
 - Speicherschutz: die neue Speicherwache bremst den Desktop, bevor Home Assistant oder der Pi am Speicher hängen bleiben. Sie friert Browser und Programme im Takt ein, statt etwas zu beenden, Tabs und laufende Arbeit bleiben erhalten

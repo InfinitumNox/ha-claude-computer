@@ -22,6 +22,7 @@ from . import config
 from .bash_tool import BashSession
 from .browser import PlaywrightBrowser, make_url_policy
 from .desktop import XdoDesktop
+from .sperre import RemoteLease
 from .prompts import ASK_USER_TOOL, BASH_TOOL, context_note, system_prompt
 from .store import IMAGE_NOTE, Session, Store
 
@@ -53,7 +54,7 @@ TRIVIAL_RESULT = re.compile(
 )
 NAV_FAILED = re.compile(r"\(HTTP [45]\d\d\)")
 REMOTE_READ_ONLY = {
-    ("page", "find"), ("page", "read"), ("page", "elements"), ("browser", "read_page"), ("browser", "find"),
+    ("page", "find"), ("page", "read"), ("page", "elements"), ("page", "tabs"), ("browser", "read_page"), ("browser", "find"),
     ("browser", "get_page_text"), ("browser", "list_tabs"), ("browser", "screenshot"), ("browser", "zoom"),
     ("computer", "cursor_position"), ("computer", "screenshot"), ("computer", "zoom"),
 }
@@ -85,6 +86,10 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
 
 
 SPEICHERWACHE_STATUS = "/share/claude_computer/speicherwache.json"
+SPEICHER_SENSOR = "sensor.claude_computer_speicher"
+SPEICHER_INTERVALL = 60.0
+# Ab wann Flo eine Nachricht bekommt: angehalten 30 min, gebremst 2 h am Stück
+SPEICHER_WARNUNG = {"stopp": 30 * 60.0, "bremse": 120 * 60.0}
 
 
 def speicherwache_modus() -> str:
@@ -214,6 +219,8 @@ class Agent:
         self._ha_state = ""
         self._ha_sent = 0.0
         self._remote_lock = asyncio.Lock()
+        self._remote_running = ""
+        self.lease = RemoteLease()
         self._remote_counter = 0
         self.remote_view: tuple[int, int, int, int] | None = None
         self.system = system_prompt(
@@ -260,8 +267,60 @@ class Agent:
             self._repair()
             self.store.save(self.session)
         await self._publish_status()
+        self._speicher_task = asyncio.create_task(self._speicher_loop(), name="speicher-sensor")
+
+    async def _speicher_loop(self) -> None:
+        """Speicherwache und Pi-Sperre als Sensor nach Home Assistant; Nachricht, wenn der Desktop lange hängt."""
+        hang_since = 0.0
+        warned = False
+        while True:
+            try:
+                await asyncio.sleep(SPEICHER_INTERVALL)
+                try:
+                    with open(SPEICHERWACHE_STATUS) as handle:
+                        werte = json.load(handle)
+                except (OSError, ValueError):
+                    werte = {}
+                modus = speicherwache_modus()
+                lange = SPEICHER_WARNUNG.get(modus)
+                if lange is None:
+                    hang_since = 0.0
+                    if warned and self.ha is not None:
+                        await self.ha.clear_notification(tag="claude_speicher")
+                    warned = False
+                elif not hang_since:
+                    hang_since = time.monotonic()
+                if self.ha is None or not self.ha.enabled:
+                    continue
+                attrs = {
+                    "friendly_name": "Claude Computer Speicher",
+                    "icon": "mdi:memory",
+                    "frei_mb": werte.get("frei_mb"),
+                    "swap_frei_mb": werte.get("swap_frei_mb"),
+                    "desktop_mb": werte.get("vm_mb"),
+                    "budget_mb": werte.get("budget_mb"),
+                    "minuten_in_modus": int((time.monotonic() - hang_since) // 60) if hang_since else 0,
+                    **self.lease.info(),
+                }
+                await self.ha.set_state(SPEICHER_SENSOR, modus, attrs)
+                if lange is not None and not warned and time.monotonic() - hang_since > lange:
+                    wort = "angehalten" if modus == "stopp" else "gebremst"
+                    minuten = int(lange // 60)
+                    warned = await self.ha.notify(
+                        "Claude Computer hängt",
+                        f"Der Desktop ist seit über {minuten} Minuten {wort}, weil der Speicher knapp ist. "
+                        "Nichts ist verloren. Wenn ein schwerer Tab offen ist, den du nicht mehr brauchst, "
+                        "kannst du ihn über „Selbst steuern“ schließen.",
+                        tag="claude_speicher",
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Speicher-Sensor fehlgeschlagen")
 
     async def close(self) -> None:
+        if getattr(self, "_speicher_task", None):
+            self._speicher_task.cancel()
         if self.run_task:
             self.run_task.cancel()
         await self.bash.close()
@@ -1038,14 +1097,24 @@ class Agent:
         self.remote_view = region
         return True, ""
 
-    async def remote_batch(self, actions: list[Any]) -> str:
+    async def remote_batch(self, actions: list[Any], owner: str = "", force: bool = False) -> str:
         if self.busy:
             return "Fehler: Die App arbeitet gerade selbst an einer Aufgabe. Stoppe sie zuerst."
+        blocked = self.lease.check(owner, force)
+        if blocked:
+            return blocked
+        if self._remote_lock.locked() and owner != self._remote_running:
+            # Nicht hinten anstellen: sonst laufen Klicks einer anderen Aufgabe irgendwann später los (6.12.)
+            who = f"„{self._remote_running}“" if self._remote_running else "einer anderen Aufgabe"
+            return (f"Belegt: Gerade läuft noch eine Aktion von {who}. Nichts wurde ausgeführt, "
+                    "in einigen Minuten erneut versuchen.")
+        self.lease.touch(owner, force)
         lines: list[str] = []
         moved = False
         browser_changed = False
         desktop_changed = False
         async with self._remote_lock:
+            self._remote_running = owner
             self.remote_view = None
             await self._set_status("running", "wird aus dem Chat gesteuert")
             try:
@@ -1094,6 +1163,8 @@ class Agent:
                 if self.remote_view:
                     lines.append("Kamera: Ausschnitt [{},{},{},{}]".format(*self.remote_view))
             finally:
+                self._remote_running = ""
+                self.lease.touch(owner)
                 self.store.save(self.session, with_messages=False)
                 await self._set_status("idle", "")
         return "\n".join(lines) or "ok"
@@ -1141,11 +1212,13 @@ class Agent:
                 text = await browser.remote_read(data.get("max", 2000), data.get("from", 0), str(data.get("query") or ""))
             elif name == "elements":
                 text = await browser.remote_elements(_int(data.get("limit"), 30, 1, 150))
+            elif name == "tabs":
+                text = await browser.remote_tabs()
             elif name == "scroll":
                 text = await browser.remote_scroll(str(data.get("dir") or data.get("direction") or "down"), data.get("pages", 1))
             else:
                 await self._update(event, state="error", detail="unbekannt")
-                return False, "page kennt: open, back, find, click, fill, read, elements, scroll."
+                return False, "page kennt: open, back, find, click, fill, read, elements, scroll, tabs."
             ok = True
         except ToolError as exc:
             ok, text = False, str(exc)
@@ -1156,7 +1229,7 @@ class Agent:
         if side:
             text = "\n".join([text, *side]) if text else "\n".join(side)
         changes: dict[str, Any] = {"state": "done" if ok else "error"}
-        if not ok or name in ("find", "read", "elements"):
+        if not ok or name in ("find", "read", "elements", "tabs"):
             changes["detail"] = _short(text, 600)
         await self._update(event, **changes)
         return ok, text
@@ -1170,6 +1243,7 @@ class Agent:
             "fill": (f"Füllt „{what or 'das Feld'}“ aus", "type"),
             "read": ("Liest die Seite", "read"),
             "elements": ("Prüft die Bedienelemente", "read"),
+            "tabs": ("Prüft die Tabs", "read"),
             "scroll": (f"Scrollt {DIRECTIONS.get(str(data.get('dir') or 'down'), '')}", "scroll"),
         }.get(name, (name, "dot"))
 

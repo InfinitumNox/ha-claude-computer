@@ -307,6 +307,9 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         self._download_counter = 0
         self._changes: list[Any] = []
         self._connect_lock = asyncio.Lock()
+        self._direct = False
+        self._download_names: dict[str, str] = {}
+        self._download_session: Any = None
 
     # -- connection & tabs ---------------------------------------------------
     @property
@@ -341,6 +344,51 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
                 self._register(page)
             visible = [page for page in self._context.pages if not page.is_closed()]
             self._active = visible[-1] if visible else None
+            await self._direct_downloads()
+
+    async def _direct_downloads(self) -> None:
+        """Chromium speichert Downloads selbst direkt in den Download-Ordner.
+
+        Chromium läuft als Benutzer claude, Playwright (root) lenkt Downloads aber in einen eigenen
+        temporären Ordner, den nur root beschreiben darf. Dadurch scheiterten Downloads (4.12.2026).
+        """
+        self._direct = False
+        try:
+            self.downloads_dir.mkdir(parents=True, exist_ok=True)
+            session = await self._browser.new_browser_cdp_session()
+            session.on("Browser.downloadWillBegin", self._on_download_begin)
+            session.on("Browser.downloadProgress", self._on_download_progress)
+            await session.send(
+                "Browser.setDownloadBehavior",
+                {"behavior": "allow", "downloadPath": str(self.downloads_dir), "eventsEnabled": True},
+            )
+            self._download_session = session
+            self._direct = True
+        except Exception as exc:
+            log.warning("Direkte Downloads nicht eingerichtet, nutze Playwright: %s", exc)
+
+    def _on_download_begin(self, event: dict[str, Any]) -> None:
+        self._download_names[str(event.get("guid"))] = str(event.get("suggestedFilename") or "download")
+
+    def _on_download_progress(self, event: dict[str, Any]) -> None:
+        state = event.get("state")
+        if state not in ("completed", "canceled"):
+            return
+        guid = str(event.get("guid"))
+        name = self._download_names.pop(guid, "download")
+        if state == "canceled":
+            self._changes.append({"type": "download_failed", "download_id": guid[:8], "url": "", "error": "abgebrochen"})
+            return
+        target = self.downloads_dir / name
+        if not target.exists():
+            # Chromium hängt bei gleichen Namen " (1)" an: die neueste Datei nehmen
+            files = [f for f in self.downloads_dir.iterdir() if f.is_file()]
+            if files:
+                target = max(files, key=lambda f: f.stat().st_mtime)
+        size = target.stat().st_size if target.exists() else 0
+        self._changes.append(
+            {"type": "download_completed", "download_id": guid[:8], "url": "", "path": str(target), "size_bytes": size}
+        )
 
     def _register(self, page: Page) -> str:
         key = id(page)
@@ -383,6 +431,8 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         download_id = f"download_{self._download_counter}"
         url = download.url
         self._changes.append({"type": "download_started", "download_id": download_id, "url": url})
+        if self._direct:
+            return  # Chromium speichert selbst, Abschluss kommt über _on_download_progress
         try:
             self.downloads_dir.mkdir(parents=True, exist_ok=True)
             name = re.sub(r"[/\\\x00-\x1f]", "_", download.suggested_filename or "download")[:180] or "download"
@@ -844,6 +894,40 @@ class PlaywrightBrowser(BetaAsyncAbstractBrowserToolset20260801):
         return None
 
     # -- compact remote helpers: short answers for Claude in a chat -----------------------------
+    async def remote_tabs(self) -> str:
+        """Alle Tabs mit Titel, Adresse und JS-Speicher, damit schwere Tabs auffallen (ohne etwas zu schließen)."""
+        await self.ensure()
+        pages = [p for p in self._pages.values() if not p.is_closed()]
+        if not pages:
+            return "Keine Tabs offen."
+
+        async def heap(page: Page) -> int | None:
+            session = None
+            try:
+                session = await self._context.new_cdp_session(page)
+                usage = await asyncio.wait_for(session.send("Runtime.getHeapUsage"), 3)
+                return int(usage.get("usedSize", 0) // (1024 * 1024))
+            except Exception:
+                return None
+            finally:
+                if session is not None:
+                    try:
+                        await session.detach()
+                    except Exception:
+                        pass
+
+        lines = []
+        for page in pages:
+            mb = await heap(page)
+            try:
+                title = await asyncio.wait_for(page.title(), 2)
+            except Exception:
+                title = ""
+            mark = " (aktiv)" if page is self._active else ""
+            size = f"{mb} MB" if mb is not None else "? MB"
+            lines.append(f"{self._tab_id(page)}{mark}: {size} | {_clip(title, 60)} | {_clip(page.url, 80)}")
+        return "\n".join(lines)
+
     async def page_line(self) -> str:
         """`title | url` of the active tab, plus the tab count when several are open."""
         if not self.connected:

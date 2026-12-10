@@ -1,5 +1,5 @@
 name: Claude Computer
-version: "1.3.0"
+version: "1.4.0"
 slug: claude_computer
 description: >-
   Claude bedient einen eigenen Linux-Desktop mit Browser. Live-Ansicht in der
@@ -34,6 +34,9 @@ backup_exclude:
   - "home/.local/apt"
   # Hinterlegte Zugangsdaten (z. B. KeePass-Master-Passwort) nie in Backups
   - "home/.config/kp"
+  # Login der Filen-CLI und Zugang zum lokalen Filen-WebDAV
+  - "home/.config/filen-cli"
+  - "home/.config/filen-dav"
 options:
   api_key: ""
   model: claude-sonnet-5-5

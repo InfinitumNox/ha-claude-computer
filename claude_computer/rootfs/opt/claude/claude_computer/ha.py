@@ -135,6 +135,11 @@ class HomeAssistant:
         elif self.enabled:
             await self.call_service("persistent_notification", "dismiss", {"notification_id": tag})
 
+    async def set_state(self, entity_id: str, state: str, attributes: dict[str, Any]) -> bool:
+        if not self.enabled:
+            return False
+        return await self._post(f"/states/{entity_id}", {"state": state, "attributes": attributes})
+
     async def set_status(self, state: str, attributes: dict[str, Any]) -> None:
         if not self.enabled:
             return
