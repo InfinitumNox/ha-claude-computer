@@ -34,6 +34,9 @@ backup_exclude:
   - "home/.local/apt"
   # Hinterlegte Zugangsdaten (z. B. KeePass-Master-Passwort) nie in Backups
   - "home/.config/kp"
+  # Login der Filen-CLI und Zugang zum lokalen Filen-WebDAV
+  - "home/.config/filen-cli"
+  - "home/.config/filen-dav"
 options:
   api_key: ""
   model: claude-sonnet-5-5
