@@ -9,30 +9,35 @@ kann ihre Seiten in den Swap schieben, und Home Assistant hat Luft.
 
 /proc/meminfo und /proc/pressure/memory zeigen die Werte des ganzen Systems.
 
-Zustaende:
+Zustaende (seit 1.5.0 in vier Stufen, mit kurzen Pausen, damit nichts "haengt"):
   normal   alles laeuft. Immer: nice 10 (Home Assistant hat bei der CPU Vorrang) und
            oom_score_adj 1000 (muss der Kernel selbst eingreifen, trifft es zuerst den Desktop).
-  bremse   wenig frei oder der Desktop ueber seinem RAM-Budget: die Programme laufen nur
-           noch einen Bruchteil der Zeit (z. B. 1 s laufen, 2 s Pause). Alles bleibt bedienbar,
-           nur langsam; ein Tab laesst sich so in Ruhe schliessen.
-  stopp    kritisch wenig frei: die Programme stehen, alle 10 s laufen sie kurz,
-           damit man noch etwas schliessen kann.
-Zurueck nach normal erst, wenn wieder genug frei ist (mit Abstand, damit es nicht flattert).
+  sanft    Speicher wird knapp: die Programme laufen fast normal (2 s laufen, 0,25 s Pause).
+  bremse   wenig frei: 1 s laufen, 0,5 s Pause. Alles bleibt bedienbar, nur langsamer.
+  stopp    kritisch wenig frei: 0,5 s laufen, 3 s Pause, damit man noch etwas schliessen kann.
+Lange Pausen (frueher 2 s bzw. 10 s) liessen Browser und Steuerung in Zeitueberschreitungen laufen,
+das sah wie ein Absturz aus. Einfrieren gibt keinen Speicher frei, es haelt nur das Wachstum auf.
+Belegt der Desktop selbst wenig (unter SW_KLEIN_MB), liegt der Engpass bei Home Assistant oder
+anderen Apps: dann bremst die Wache hoechstens sanft, ausser es wird kritisch.
+Eine Stufe zurueck erst, wenn wieder deutlich mehr frei ist (Abstand, damit es nicht flattert).
+Voller Swap allein bremst nicht mehr: auf Home Assistant OS ist er meist voll, das ist normal.
 """
 import os, signal, sys, time, json, datetime
 
 MB = 1024 * 1024
-BREMSE_MB = int(os.environ.get("SW_BREMSE_MB", 700))     # MemAvailable darunter: bremsen
-STOPP_MB = int(os.environ.get("SW_STOPP_MB", 400))       # MemAvailable darunter: anhalten
-LOS_MB = int(os.environ.get("SW_LOS_MB", 1000))          # MemAvailable darueber: wieder normal
-RESERVE_MB = int(os.environ.get("SW_RESERVE_MB", 900))   # MemAvailable + SwapFree darunter: bremsen
-PSI_FULL = float(os.environ.get("SW_PSI_FULL", 25))      # full avg10 in %: System haengt am Speicher
-BUDGET_MB = int(os.environ.get("SW_BUDGET_MB", 1800))    # RAM-Budget des Desktops (Summe PSS)
+SANFT_MB = int(os.environ.get("SW_SANFT_MB", 800))      # MemAvailable darunter: sanft bremsen
+BREMSE_MB = int(os.environ.get("SW_BREMSE_MB", 500))    # MemAvailable darunter: bremsen
+STOPP_MB = int(os.environ.get("SW_STOPP_MB", 280))      # MemAvailable darunter: anhalten
+ABSTAND_MB = int(os.environ.get("SW_ABSTAND_MB", 200))  # so viel mehr muss frei sein fuer eine Stufe zurueck
+PSI_FULL = float(os.environ.get("SW_PSI_FULL", 30))     # full avg10 in %: System haengt am Speicher
+BUDGET_MB = int(os.environ.get("SW_BUDGET_MB", 1800))   # RAM-Budget des Desktops (Summe PSS)
+KLEIN_MB = int(os.environ.get("SW_KLEIN_MB", 500))      # Desktop darunter: er ist nicht die Ursache
 NICE = int(os.environ.get("SW_NICE", 10))
-# Takt (Sekunden laufen, Sekunden Pause)
-BREMSE_TAKT = (1.0, 2.0)
-STOPP_TAKT = (0.5, 10.0)
-RUHIG_S = 10  # so lange muss es wieder gut sein, bevor die Bremse geloest wird
+# Takt je Stufe (Sekunden laufen, Sekunden Pause)
+TAKT = {"sanft": (2.0, 0.25), "bremse": (1.0, 0.5), "stopp": (0.5, 3.0)}
+STUFEN = ["normal", "sanft", "bremse", "stopp"]
+GRENZE = {"sanft": SANFT_MB, "bremse": BREMSE_MB, "stopp": STOPP_MB}
+RUHIG_S = 10  # so lange muss es besser sein, bevor eine Stufe zurueckgeht
 
 HOME = os.path.expanduser("~")
 LOG = os.path.join(HOME, ".local/state/speicherwache.log")
@@ -156,62 +161,69 @@ def beenden_sauber(*_):
     sys.exit(0)
 
 
+def stufe_fuer(frei, vm, psi, abstand=0):
+    """Stufe nach Lage; abstand > 0 verlangt fuer jede Grenze so viel mehr (Rueckweg)."""
+    if frei < STOPP_MB + abstand or (frei < BREMSE_MB + abstand and psi >= PSI_FULL):
+        soll = "stopp"
+    elif frei < BREMSE_MB + abstand or psi >= PSI_FULL or vm > BUDGET_MB * 1.2:
+        soll = "bremse"
+    elif frei < SANFT_MB + abstand or vm > BUDGET_MB * (0.9 if abstand else 1.0):
+        soll = "sanft"
+    else:
+        soll = "normal"
+    if vm < KLEIN_MB:
+        # Der Desktop ist klein: ihn hart anzuhalten bringt nichts und laesst ihn nur haengen
+        grenze = "bremse" if frei < STOPP_MB + abstand else "sanft"
+        if STUFEN.index(soll) > STUFEN.index(grenze):
+            soll = grenze
+    return soll
+
+
 def lage():
     m = meminfo()
     frei = m.get("MemAvailable", 0) // MB
     swap_frei = m.get("SwapFree", 0) // MB
-    swap_gesamt = m.get("SwapTotal", 0) // MB
     psi = psi_full()
     liste = list(prozesse())
     markieren(liste)
     vm = sum(p[1] for p in liste) // MB
-    if frei < STOPP_MB or (frei < BREMSE_MB and psi >= PSI_FULL):
-        soll = "stopp"
-    elif (frei < BREMSE_MB or vm > BUDGET_MB or psi >= PSI_FULL
-          or (swap_gesamt and frei + swap_frei < RESERVE_MB)):
-        soll = "bremse"
-    else:
-        soll = "normal"
-    gut = frei >= LOS_MB and vm <= BUDGET_MB * 0.9 and psi < PSI_FULL / 2 and \
-        (not swap_gesamt or frei + swap_frei >= RESERVE_MB + 200)
-    return soll, gut, {"frei_mb": frei, "swap_frei_mb": swap_frei, "psi_full": psi, "vm_mb": vm,
-                       "budget_mb": BUDGET_MB}
+    soll = stufe_fuer(frei, vm, psi)
+    rueck = stufe_fuer(frei, vm, psi, ABSTAND_MB)
+    return soll, rueck, {"frei_mb": frei, "swap_frei_mb": swap_frei, "psi_full": psi, "vm_mb": vm,
+                         "budget_mb": BUDGET_MB}
 
 
 def main():
     signal.signal(signal.SIGTERM, beenden_sauber)
     signal.signal(signal.SIGINT, beenden_sauber)
     weiter()  # falls eine fruehere Wache etwas eingefroren hinterlassen hat
-    log(f"gestartet: bremsen < {BREMSE_MB} MB frei oder Desktop > {BUDGET_MB} MB, "
-        f"anhalten < {STOPP_MB} MB frei, normal ab {LOS_MB} MB; nice {NICE}; beendet nie etwas")
+    log(f"gestartet: sanft < {SANFT_MB} MB frei, bremsen < {BREMSE_MB} MB, anhalten < {STOPP_MB} MB, "
+        f"Desktop-Budget {BUDGET_MB} MB, kleiner Desktop < {KLEIN_MB} MB; nice {NICE}; beendet nie etwas")
     modus = "normal"
-    gut_seit = None
+    besser_seit = None
     bremsen = 0
     zaehler = 0
     while True:
         try:
-            soll, gut, werte = lage()
+            soll, rueck, werte = lage()
             jetzt = time.time()
-            rang = {"normal": 0, "bremse": 1, "stopp": 2}
-            if rang[soll] > rang[modus]:
+            if STUFEN.index(soll) > STUFEN.index(modus):
                 if modus == "normal":
                     bremsen += 1
                 log(f"{modus} -> {soll}: {werte}")
                 modus = soll
-                gut_seit = None
-            elif modus != "normal":
-                if gut:
-                    gut_seit = gut_seit or jetzt
-                    if jetzt - gut_seit >= RUHIG_S:
-                        log(f"{modus} -> normal: {werte}")
-                        modus = "normal"
+                besser_seit = None
+            elif STUFEN.index(rueck) < STUFEN.index(modus):
+                besser_seit = besser_seit or jetzt
+                if jetzt - besser_seit >= RUHIG_S:
+                    neu = STUFEN[STUFEN.index(modus) - 1]
+                    log(f"{modus} -> {neu}: {werte}")
+                    modus = neu
+                    besser_seit = None
+                    if modus == "normal":
                         weiter()
-                elif soll == "bremse" and modus == "stopp":
-                    log(f"stopp -> bremse: {werte}")
-                    modus = "bremse"
-                    gut_seit = None
-                else:
-                    gut_seit = None
+            else:
+                besser_seit = None
 
             zaehler += 1
             if modus != "normal" or zaehler % 15 == 0:
@@ -221,7 +233,7 @@ def main():
             if modus == "normal":
                 time.sleep(2)
             else:
-                lauf, pause = BREMSE_TAKT if modus == "bremse" else STOPP_TAKT
+                lauf, pause = TAKT[modus]
                 weiter()
                 time.sleep(lauf)
                 anhalten()

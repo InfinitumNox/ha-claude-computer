@@ -14,11 +14,19 @@
   "DefaultGeolocationSetting": 2,
   "BackgroundModeEnabled": false,
   "RestoreOnStartup": 4,
-  "RestoreOnStartupURLs": ["file:///opt/claude/web/start.html"],
+  "RestoreOnStartupURLs": [
+    "file:///opt/claude/web/start.html"
+  ],
   "HomepageLocation": "file:///opt/claude/web/start.html",
   "ShowHomeButton": false,
   "PromotionsEnabled": false,
   "HideWebStoreIcon": true,
   "EnableMediaRouter": false,
-  "ApplicationLocaleValue": "de"
+  "ApplicationLocaleValue": "de",
+  "HighEfficiencyModeEnabled": true,
+  "MemorySaverModeSavings": 1,
+  "NetworkPredictionOptions": 2,
+  "ComponentUpdatesEnabled": false,
+  "MediaRecommendationsEnabled": false,
+  "ShoppingListEnabled": false
 }

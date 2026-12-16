@@ -88,12 +88,12 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
 SPEICHERWACHE_STATUS = "/share/claude_computer/speicherwache.json"
 SPEICHER_SENSOR = "sensor.claude_computer_speicher"
 SPEICHER_INTERVALL = 60.0
-# Ab wann Flo eine Nachricht bekommt: angehalten 30 min, gebremst 2 h am Stück
+# Ab wann Flo eine Nachricht bekommt: angehalten 30 min, gebremst 2 h am Stück (sanft: nie)
 SPEICHER_WARNUNG = {"stopp": 30 * 60.0, "bremse": 120 * 60.0}
 
 
 def speicherwache_modus() -> str:
-    """Zustand der Speicherwache (normal, bremse, stopp); normal, wenn sie nichts Aktuelles meldet."""
+    """Zustand der Speicherwache (normal, sanft, bremse, stopp); normal, wenn sie nichts Aktuelles meldet."""
     try:
         if time.time() - os.path.getmtime(SPEICHERWACHE_STATUS) > 60:
             return "normal"
