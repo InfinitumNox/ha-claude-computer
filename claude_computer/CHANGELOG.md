@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- Speicherwache sanfter: vier Stufen (normal, sanft, bremse, stopp) mit kurzen Pausen (sanft 2 s laufen / 0,25 s Pause, bremse 1 s / 0,5 s, stopp 0,5 s / 3 s). Die alten langen Pausen (2 s bzw. 10 s) ließen Browser und Steuerung in Zeitüberschreitungen laufen, das sah wie ein Absturz aus
+- Belegt der Desktop selbst wenig (unter 500 MB), bremst die Wache höchstens sanft: dann liegt der Engpass bei Home Assistant oder anderen Apps, Einfrieren bringt dort nichts
+- Voller Swap allein bremst nicht mehr (auf Home Assistant OS ist er meist voll). Vorher blieb die Wache dadurch stundenlang im Bremsmodus
+- Eine Stufe zurück erst mit 200 MB Abstand, damit es nicht flattert
+- Chromium schlanker: Speichersparmodus legt lange unbenutzte Tabs schlafen, kein Back-Forward-Cache, gleiche Seiten teilen sich einen Prozess, keine Vorab-Ladungen, Komponenten-Updates und Optimierungs-Modelle aus, Festplatten-Cache 100 MB
+
 ## 1.4.0
 
 - Pi-Sperre: Aufrufe von `/api/remote` nennen mit `"owner"` ihre Aufgabe. Steuert gerade eine andere Aufgabe, kommt sofort „Belegt“ zurück und nichts wird ausgeführt, statt sich hinten anzustellen. `{"owner": …, "release": true}` gibt den Pi frei, nach 15 Minuten ohne Aktion fällt die Sperre von selbst, `"force": true` übernimmt. Stand in `/share/claude_computer/belegt.json`
